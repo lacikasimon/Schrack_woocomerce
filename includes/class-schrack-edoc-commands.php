@@ -26,10 +26,10 @@ final class Schrack_EDoc_Commands {
 		if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'command_id', 'expected_version', 'billing', 'shipping', 'line_items' ) ) || ! self::uuid( $body['command_id'] ?? null ) || ! is_int( $body['expected_version'] ?? null ) || $body['expected_version'] < 1 || ! array_intersect( array_keys( $body ), array( 'billing', 'shipping', 'line_items' ) ) ) { return self::invalid(); }
 		foreach ( array( 'billing', 'shipping' ) as $kind ) {
 			if ( ! array_key_exists( $kind, $body ) ) { continue; }
-			$fields = 'billing' === $kind ? array_merge( self::ADDRESS_FIELDS, array( 'vat_number' ) ) : self::ADDRESS_FIELDS;
+			$fields = 'billing' === $kind ? array_merge( self::ADDRESS_FIELDS, array( 'vat_number', 'cnp' ) ) : self::ADDRESS_FIELDS;
 			if ( ! is_array( $body[ $kind ] ) || array_diff( array_keys( $body[ $kind ] ), $fields ) ) { return self::invalid(); }
 			foreach ( $body[ $kind ] as $field => $value ) {
-				if ( ! self::text( $value, 255 ) || ( 'email' === $field && '' !== $value && ! is_email( $value ) ) || ( 'country' === $field && ! self::country( $value ) ) ) { return self::invalid(); }
+				if ( ! self::text( $value, 255 ) || ( 'email' === $field && '' !== $value && ! is_email( $value ) ) || ( 'country' === $field && ! self::country( $value ) ) || ( 'cnp' === $field && '' !== $value && 1 !== preg_match( '/^[0-9]{13}$/D', $value ) ) ) { return self::invalid(); }
 			}
 		}
 		if ( array_key_exists( 'line_items', $body ) ) {
@@ -93,6 +93,8 @@ final class Schrack_EDoc_Commands {
 					$order->update_meta_data( '_billing_vat_number', $value );
 					// Clearing the canonical value must not resurrect an older fallback VAT number.
 					$order->delete_meta_data( 'billing_vat_number' );
+				} elseif ( 'cnp' === $field ) {
+					$order->update_meta_data( '_billing_cnp', $value );
 				} elseif ( 'shipping' === $kind && 'email' === $field && ! method_exists( $order, 'set_shipping_email' ) ) {
 					// Woo 8.2 has no native shipping email property; keep it in CRUD metadata.
 					$order->update_meta_data( '_shipping_email', $value );

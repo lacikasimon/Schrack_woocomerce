@@ -26,6 +26,7 @@ final class Schrack_EDoc_Orders {
 			foreach ( $fields as $field ) { $addresses[ $kind ][ $field ] = self::text( $stored[ $field ] ?? '' ); }
 			if ( 'shipping' === $kind && ! array_key_exists( 'email', $stored ) ) { $addresses[ $kind ]['email'] = self::text( $order->get_meta( '_shipping_email' ) ); }
 			$addresses[ $kind ]['vat_number'] = 'billing' === $kind ? self::text( $order->get_meta( '_billing_vat_number' ) ?: $order->get_meta( 'billing_vat_number' ) ) : '';
+			if ( 'billing' === $kind ) { $addresses[ $kind ]['cnp'] = self::text( $order->get_meta( '_billing_cnp' ) ); }
 		}
 		$data = array( 'id' => $order->get_id(), 'number' => (string) $order->get_order_number(), 'status' => $order->get_status(), 'currency' => $order->get_currency(), 'date_created_gmt' => self::date( $order->get_date_created() ), 'date_modified_gmt' => self::date( $order->get_date_modified() ), 'billing' => $addresses['billing'], 'shipping' => $addresses['shipping'], 'payment_method' => $order->get_payment_method(), 'payment_method_title' => $order->get_payment_method_title(), 'customer_note' => $order->get_customer_note() );
 		foreach ( array( 'discount_total', 'discount_tax', 'shipping_total', 'shipping_tax', 'cart_tax', 'total', 'total_tax' ) as $field ) { $data[ $field ] = self::decimal( $order->{ 'get_' . $field }() ); }

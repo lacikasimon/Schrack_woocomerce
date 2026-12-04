@@ -147,6 +147,7 @@ class Schrack_Plugin {
 		$this->b2b_pricing->init();
 		$this->newsletter = new Schrack_Newsletter();
 		$this->newsletter->init();
+		( new Schrack_Checkout_Identity() )->init();
 		$this->return_manager = new Schrack_Return_Manager();
 		$this->return_manager->init();
 		$this->elementor = new Schrack_Elementor();
@@ -210,6 +211,7 @@ class Schrack_Plugin {
 			'class-schrack-stock-label.php',
 			'class-schrack-b2b-pricing.php',
 			'class-schrack-newsletter.php',
+			'class-schrack-checkout-identity.php',
 			'class-schrack-catalog-importer.php',
 			'class-schrack-telesystem-importer.php',
 			'class-schrack-edoc-client.php',

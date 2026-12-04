@@ -135,21 +135,24 @@ class WC_Order {
 foreach ( array( 'orders', 'commands', 'invoices', 'bridge' ) as $class ) { require __DIR__ . '/../../includes/class-schrack-edoc-' . $class . '.php'; }
 $GLOBALS['wpdb'] = new EDocDatabase();
 $GLOBALS['edoc_bridge'] = $bridge = new Schrack_EDoc_Bridge( new Schrack_Settings() );
-$GLOBALS['edoc_orders'][1] = array( 'data' => array( 'customer_id' => 7, 'number' => '1', 'status' => 'pending', 'currency' => 'RON', 'date_created' => new EDocDate( '2026-11-18T10:00:00Z' ), 'date_modified' => new EDocDate( '2026-11-18T10:00:00Z' ), 'billing' => array( 'company' => 'Original', 'email' => 'old@example.invalid' ), 'shipping' => array() ), 'meta' => array( 'billing_vat_number' => 'OLD' ), 'items' => array( 123 => new WC_Order_Item_Product( 123 ) ) );
+$GLOBALS['edoc_orders'][1] = array( 'data' => array( 'customer_id' => 7, 'number' => '1', 'status' => 'pending', 'currency' => 'RON', 'date_created' => new EDocDate( '2026-11-18T10:00:00Z' ), 'date_modified' => new EDocDate( '2026-11-18T10:00:00Z' ), 'billing' => array( 'company' => 'Original', 'email' => 'old@example.invalid' ), 'shipping' => array() ), 'meta' => array( 'billing_vat_number' => 'OLD', '_billing_cnp' => '1234567890123' ), 'items' => array( 123 => new WC_Order_Item_Product( 123 ) ) );
 $GLOBALS['edoc_stock_calls'] = $GLOBALS['edoc_coupon_calls'] = $GLOBALS['edoc_total_calls'] = $GLOBALS['edoc_save_calls'] = 0;
 $GLOBALS['edoc_notes'] = array(); $GLOBALS['edoc_http_calls'] = array();
 $GLOBALS['options'][Schrack_EDoc_Client::OPTION] = array( 'enabled' => true, 'url' => 'https://erp.example.invalid', 'key_id' => 'fixture-key', 'secret' => str_repeat( 'x', 32 ) );
 
 $original = $bridge->capture( 1 );
-$edit = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $original['version'], 'billing' => array( 'company' => 'New', 'vat_number' => 'RO123', 'email' => '' ), 'shipping' => array( 'email' => 'shipping@example.invalid' ), 'line_items' => array( array( 'id' => 123, 'quantity' => 2, 'unit_price' => '45.5000' ) ) );
+check( '1234567890123' === $original['order']['billing']['cnp'] && 'OLD' === $original['order']['billing']['vat_number'], 'existing order identifiers are captured for ERP delivery' );
+$queued_order = json_decode( $GLOBALS['wpdb']->orders[1]['snapshot'], true );
+check( '1234567890123' === $queued_order['billing']['cnp'] && 'OLD' === $queued_order['billing']['vat_number'], 'durable ERP delivery payload contains both identifiers' );
+$edit = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $original['version'], 'billing' => array( 'company' => 'New', 'vat_number' => 'RO123', 'cnp' => '2345678901234', 'email' => '' ), 'shipping' => array( 'email' => 'shipping@example.invalid' ), 'line_items' => array( array( 'id' => 123, 'quantity' => 2, 'unit_price' => '45.5000' ) ) );
 $response = $bridge->edit_endpoint( new WP_REST_Request( $edit ) );
 check( $response instanceof WP_REST_Response && 200 === $response->status, 'edit success' );
 check( 2 === $response->data['version'] && 'New' === $response->data['order']['billing']['company'], 'edit captures a newer version' );
-check( 'RO123' === $response->data['order']['billing']['vat_number'] && '' === $response->data['order']['billing']['email'], 'VAT and explicit email clearing persist' );
+check( 'RO123' === $response->data['order']['billing']['vat_number'] && '2345678901234' === $response->data['order']['billing']['cnp'] && '' === $response->data['order']['billing']['email'], 'VAT, CNP and explicit email clearing persist' );
 check( 'shipping@example.invalid' === $response->data['order']['shipping']['email'], 'shipping email persists without a native setter' );
 check( 91.0 === (float) $response->data['order']['line_items'][0]['subtotal'] && 81.9 === (float) $response->data['order']['total'], 'net line subtotal and coupon totals recalculated' );
 check( 1 === $GLOBALS['edoc_stock_calls'] && 1 === $GLOBALS['edoc_coupon_calls'] && 1 === $GLOBALS['edoc_total_calls'], 'one stock adjustment and coupon/tax calculation' );
-check( 1 === count( $GLOBALS['edoc_notes'] ) && false === $GLOBALS['edoc_notes'][0][1] && ! str_contains( $GLOBALS['edoc_notes'][0][0], 'RO123' ), 'private note contains field names only' );
+check( 1 === count( $GLOBALS['edoc_notes'] ) && false === $GLOBALS['edoc_notes'][0][1] && ! str_contains( $GLOBALS['edoc_notes'][0][0], 'RO123' ) && ! str_contains( $GLOBALS['edoc_notes'][0][0], '2345678901234' ), 'private note contains field names only' );
 $saves = $GLOBALS['edoc_save_calls'];
 $replay = $bridge->edit_endpoint( new WP_REST_Request( array_reverse( $edit, true ) ) );
 check( $response->data === $replay->data && $saves === $GLOBALS['edoc_save_calls'] && 1 === count( $GLOBALS['edoc_notes'] ), 'normalized command replay has no repeated effects' );
@@ -164,7 +167,7 @@ foreach ( array( array( 'quantity', 1.5 ), array( 'quantity', '2' ), array( 'uni
 	$bad = $edit; $bad['line_items'][0][ $field ] = $value;
 	check( is_wp_error( Schrack_EDoc_Commands::edit_body( $bad ) ), 'invalid line value rejected: ' . $field );
 }
-foreach ( array( array( 'email', 'invalid' ), array( 'country', 'ro' ), array( 'country', 'ZZ' ), array( 'city', str_repeat( 'ő', 256 ) ), array( 'other', 'x' ) ) as [ $field, $value ] ) {
+foreach ( array( array( 'email', 'invalid' ), array( 'country', 'ro' ), array( 'country', 'ZZ' ), array( 'city', str_repeat( 'ő', 256 ) ), array( 'cnp', '123' ), array( 'cnp', 'abcdefghijklmn' ), array( 'other', 'x' ) ) as [ $field, $value ] ) {
 	$bad = $edit; $bad['billing'][ $field ] = $value;
 	check( is_wp_error( Schrack_EDoc_Commands::edit_body( $bad ) ), 'invalid address value rejected: ' . $field );
 }
@@ -172,9 +175,9 @@ $GLOBALS['edoc_orders'][1]['data']['status'] = 'processing';
 $version = $bridge->capture( 1 )['version'];
 $lines = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $version, 'line_items' => $edit['line_items'] );
 check( 'lines_read_only' === $bridge->edit_endpoint( new WP_REST_Request( $lines ) )->data['code'], 'processing lines are read only' );
-$address = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $version, 'billing' => array( 'city' => 'Cluj', 'vat_number' => '' ) );
+$address = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $version, 'billing' => array( 'city' => 'Cluj', 'vat_number' => '', 'cnp' => '' ) );
 check( 200 === $bridge->edit_endpoint( new WP_REST_Request( $address ) )->status, 'processing address edits are allowed' );
-check( '' === $bridge->capture( 1 )['order']['billing']['vat_number'], 'cleared VAT does not resurrect fallback metadata' );
+check( '' === $bridge->capture( 1 )['order']['billing']['vat_number'] && '' === $bridge->capture( 1 )['order']['billing']['cnp'], 'cleared identifiers do not resurrect metadata' );
 $GLOBALS['edoc_orders'][1]['data']['status'] = 'refunded';
 $address['command_id'] = wp_generate_uuid4(); $address['expected_version'] = $bridge->capture( 1 )['version'];
 check( 'status_read_only' === $bridge->edit_endpoint( new WP_REST_Request( $address ) )->data['code'], 'refunded edit is read only' );

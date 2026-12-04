@@ -637,7 +637,12 @@ Schema version 3 adds a `kind` column to the command journal without deleting ro
 `POST /wp-json/schrack-sync/v1/erp/orders/<id>/edit` accepts `command_id`,
 `expected_version` and at least one of `billing`, `shipping` or `line_items`.
 Address fields are partial updates: omitted fields stay unchanged, empty strings
-clear them, and billing `vat_number` updates the order's VAT metadata. WooCommerce
+clear them, and billing `vat_number` updates the order's VAT metadata. The classic
+checkout offers optional CNP (13 digits) and company CUI fields. The order stores
+them as `_billing_cnp` and `_billing_vat_number` respectively; ERP order snapshots
+carry them in `billing.cnp` and `billing.vat_number`. ERP edits may update or clear
+either identifier. CNP is kept on the order and shown to order administrators; it is
+not copied to the customer profile or included in edit notes. WooCommerce
 8.2 has no native shipping-email setter, so that field uses `_shipping_email` order
 CRUD metadata and is included in the existing shipping snapshot field. Address
 changes are allowed for the six standard ERP-editable statuses. Existing product
