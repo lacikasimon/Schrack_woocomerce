@@ -9,6 +9,11 @@ function is_ssl() { return true; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function wp_generate_uuid4() { static $id = 100; return sprintf( '00000000-0000-4000-8000-%012d', ++$id ); }
 function wp_safe_remote_request( $url, $args ) { $GLOBALS['edoc_http_calls'][] = array( $url, $args ); return $GLOBALS['edoc_http_response']; }
+function wp_mail( $email, $subject, $message, $headers, $files ) {
+	$GLOBALS['edoc_mail'][] = array( $email, $subject, $files[0], file_get_contents( $files[0] ) );
+	if ( 'throw' === $GLOBALS['edoc_mail_result'] ) { throw new RuntimeException( 'Simulated interruption during transport' ); }
+	return $GLOBALS['edoc_mail_result'];
+}
 function wp_remote_retrieve_response_code( $r ) { return $r['status']; }
 function wp_remote_retrieve_body( $r ) { return $r['body']; }
 function wp_remote_retrieve_header( $r, $key ) { return $r['headers'][ $key ] ?? ''; }
@@ -55,17 +60,28 @@ class WP_REST_Request implements ArrayAccess {
 class EDocDatabase {
 	public string $prefix = 'isolated_';
 	public array $commands = array(); public array $orders = array(); public array $nonces = array();
-	public bool $fail_finish = false;
+	public array $invoice_mail = array();
+	public bool $fail_finish = false; public bool $fail_invoice_queue = false;
 	public function get_charset_collate() { return ''; }
+	public function esc_like( $value ) { return $value; }
 	public function prepare( $query, ...$args ) { return array( $query, $args ); }
-	public function get_var( $query ) { return '1'; }
+	public function get_var( $query ) { return str_starts_with( $query[0], 'SHOW TABLES LIKE' ) ? $query[1][0] : '1'; }
+	public function get_results( $query, $mode ) {
+		return array_filter( $this->invoice_mail, static fn( $row ) => 'pending' === $row['state'] && $row['next_attempt'] <= $query[1][0] );
+	}
 	public function get_row( $prepared, $mode ) { [ $sql, $args ] = $prepared; return str_contains( $sql, 'commands' ) ? ( $this->commands[ $args[0] ] ?? null ) : ( $this->orders[ $args[0] ] ?? null ); }
 	public function insert( $table, $row ) {
 		if ( isset( $this->commands[ $row['command_id'] ] ) ) { return false; }
 		$this->commands[ $row['command_id'] ] = $row; return 1;
 	}
 	public function update( $table, $data, $where ) {
-		if ( str_ends_with( $table, 'commands' ) ) {
+		if ( str_ends_with( $table, 'invoice_mail' ) ) {
+			$key = $where['order_id'] . ':' . $where['erp_invoice_id'];
+			foreach ( $where as $field => $value ) {
+				if ( $this->invoice_mail[ $key ][ $field ] !== $value ) { return 0; }
+			}
+			$this->invoice_mail[ $key ] = array_replace( $this->invoice_mail[ $key ], $data );
+		} elseif ( str_ends_with( $table, 'commands' ) ) {
 			if ( $this->fail_finish ) { return false; }
 			$this->commands[ $where['command_id'] ] = array_merge( $this->commands[ $where['command_id'] ], $data );
 		} else { $this->orders[ $where['order_id'] ] = array_merge( $this->orders[ $where['order_id'] ], $data ); }
@@ -74,6 +90,17 @@ class EDocDatabase {
 	public function query( $prepared ) {
 		[ $sql, $args ] = $prepared;
 		if ( str_contains( $sql, 'nonces' ) ) { if ( isset( $this->nonces[ $args[0] ] ) ) { return 0; } $this->nonces[ $args[0] ] = true; return 1; }
+		if ( str_contains( $sql, 'invoice_mail' ) ) {
+			if ( $this->fail_invoice_queue ) { return false; }
+			$insert = str_starts_with( $sql, 'INSERT' );
+			[ $id, $invoice_id, $source ] = $insert ? $args : array( $args[1], $args[2], $args[0] );
+			$key = $id . ':' . $invoice_id;
+			$row = $this->invoice_mail[ $key ] ?? null;
+			if ( $insert && $row ) { return 0; }
+			if ( ! $insert && ( ! $row || ( 'skipped' !== $row['state'] && ( ! in_array( $row['state'], array( 'pending', 'failed' ), true ) || $source === $row['source'] ) ) ) ) { return 0; }
+			$this->invoice_mail[ $key ] = array( 'order_id' => $id, 'erp_invoice_id' => $invoice_id, 'source' => $source, 'state' => 'pending', 'attempts' => 0, 'next_attempt' => 0, 'last_error' => '' );
+			return 1;
+		}
 		[ $id, $version, $hash, $json ] = $args;
 		$this->orders[ $id ] = array_merge( $this->orders[ $id ] ?? array( 'delivered_version' => 0 ), array( 'version' => $version, 'snapshot_hash' => $hash, 'snapshot' => $json, 'capture_required' => 0 ) ); return 1;
 	}
@@ -132,7 +159,7 @@ class WC_Order {
 	public function add_order_note( $note, $customer = false ) { $GLOBALS['edoc_notes'][] = array( $note, $customer ); }
 	public function update_status( $status, $note, $manual ) { $this->data['status'] = $status; $this->save(); $this->add_order_note( $note, false ); return true; }
 }
-foreach ( array( 'orders', 'commands', 'invoices', 'bridge' ) as $class ) { require __DIR__ . '/../../includes/class-schrack-edoc-' . $class . '.php'; }
+foreach ( array( 'orders', 'commands', 'invoices', 'invoice-mail', 'bridge' ) as $class ) { require __DIR__ . '/../../includes/class-schrack-edoc-' . $class . '.php'; }
 $GLOBALS['wpdb'] = new EDocDatabase();
 $GLOBALS['edoc_bridge'] = $bridge = new Schrack_EDoc_Bridge( new Schrack_Settings() );
 $GLOBALS['edoc_orders'][1] = array( 'data' => array( 'customer_id' => 7, 'number' => '1', 'status' => 'pending', 'currency' => 'RON', 'date_created' => new EDocDate( '2026-11-18T10:00:00Z' ), 'date_modified' => new EDocDate( '2026-11-18T10:00:00Z' ), 'billing' => array( 'company' => 'Original', 'email' => 'old@example.invalid' ), 'shipping' => array() ), 'meta' => array( 'billing_vat_number' => 'OLD', '_billing_cnp' => '1234567890123' ), 'items' => array( 123 => new WC_Order_Item_Product( 123 ) ) );
@@ -219,7 +246,7 @@ check( is_wp_error( Schrack_EDoc_Commands::invoice_body( $invalid ) ), 'impossib
 $legacy = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => 1, 'status' => 'pending' );
 $GLOBALS['wpdb']->commands[ $legacy['command_id'] ] = array( 'command_id' => $legacy['command_id'], 'request_hash' => hash( 'sha256', wp_json_encode( array( 1, 1, 'pending' ) ) ), 'state' => 'done', 'response' => '{"ok":true,"legacy":"unchanged"}', 'http_status' => 200 );
 update_option( 'schrack_edoc_schema', '2' ); $bridge->init();
-check( '3' === get_option( 'schrack_edoc_schema' ) && 'status' === $GLOBALS['wpdb']->commands[ $legacy['command_id'] ]['kind'], 'schema 2 upgrades to 3 without losing legacy journal rows' );
+check( '4' === get_option( 'schrack_edoc_schema' ) && 'status' === $GLOBALS['wpdb']->commands[ $legacy['command_id'] ]['kind'], 'schema 2 upgrades to 4 without losing legacy journal rows' );
 check( array( 'ok' => true, 'legacy' => 'unchanged' ) === $bridge->status_endpoint( new WP_REST_Request( $legacy ) )->data, 'legacy status hash replays original stored response' );
 $status = array( 'command_id' => wp_generate_uuid4(), 'expected_version' => $bridge->capture( 1 )['version'], 'status' => 'on-hold' );
 check( 200 === $bridge->status_endpoint( new WP_REST_Request( $status ) )->status, 'status command still executes' );
@@ -274,3 +301,54 @@ foreach ( array( array( 404, 'application/pdf', '%PDF-missing' ), array( 302, 'a
 	$GLOBALS['edoc_http_response'] = array( 'status' => $http, 'body' => $raw, 'headers' => array( 'content-type' => $type ) );
 	try { ( new Schrack_EDoc_Client() )->download( '/api/webshop/v1/invoices/42/pdf' ); check( false, 'invalid HTTP result must fail' ); } catch ( Schrack_EDoc_Exception $e ) { check( ! str_contains( $e->getMessage(), $raw ), 'invalid PDF response is rejected without leaking body' ); }
 }
+
+$mailer = new Schrack_EDoc_Invoice_Mail( $bridge );
+$GLOBALS['edoc_mail'] = array();
+$GLOBALS['edoc_mail_result'] = true;
+$mailer->work();
+check( ! $GLOBALS['edoc_mail'] && 'skipped' === $GLOBALS['wpdb']->invoice_mail['1:42']['state'], 'a cancelled invoice is skipped before sending' );
+
+$issued = $invoice;
+$issued['command_id'] = wp_generate_uuid4();
+$GLOBALS['edoc_orders'][1]['data']['customer_id'] = 0;
+$GLOBALS['edoc_orders'][1]['data']['billing']['email'] = 'guest@example.invalid';
+$GLOBALS['wpdb']->fail_invoice_queue = true;
+$response = $bridge->invoice_endpoint( new WP_REST_Request( $issued ) );
+check( 'command_pending' === $response->get_error_code() && ! isset( $GLOBALS['wpdb']->commands[ $issued['command_id'] ] ), 'failed enqueue permits retry with the same command ID' );
+$GLOBALS['wpdb']->fail_invoice_queue = false;
+check( 200 === $bridge->invoice_endpoint( new WP_REST_Request( $issued ) )->status && ! $GLOBALS['edoc_mail'], 'ERP callback queues the invoice without waiting for mail' );
+$mailer->work();
+$retry_at = $GLOBALS['wpdb']->invoice_mail['1:42']['next_attempt'];
+check( ! $GLOBALS['edoc_mail'] && $retry_at > time(), 'unavailable PDF backs off without sending an empty email' );
+$GLOBALS['wpdb']->invoice_mail['1:42']['next_attempt'] = time() - 1;
+$GLOBALS['edoc_http_response'] = array( 'status' => 200, 'body' => '%PDF-1.4 fixture', 'headers' => array( 'content-type' => 'application/pdf', 'content-disposition' => 'attachment; filename="factura-42.pdf"' ) );
+$GLOBALS['edoc_mail_result'] = false;
+$mailer->work();
+check( 'pending' === $GLOBALS['wpdb']->invoice_mail['1:42']['state'] && ! file_exists( $GLOBALS['edoc_mail'][0][2] ), 'explicit mail failure backs off and removes the temporary file' );
+$GLOBALS['wpdb']->invoice_mail['1:42']['next_attempt'] = time() - 1;
+$GLOBALS['edoc_mail_result'] = true;
+$mailer->work();
+[ $to, $subject, $attachment, $bytes ] = $GLOBALS['edoc_mail'][1];
+check( 'guest@example.invalid' === $to && 'factura-42.pdf' === basename( $attachment ) && '%PDF-1.4 fixture' === $bytes, 'a guest receives the authenticated PDF at the billing address' );
+check( ! file_exists( $attachment ) && 'sent' === $GLOBALS['wpdb']->invoice_mail['1:42']['state'], 'successful send cleans the PDF and records handoff' );
+$bridge->invoice_endpoint( new WP_REST_Request( $issued ) );
+$issued['command_id'] = wp_generate_uuid4();
+$bridge->invoice_endpoint( new WP_REST_Request( $issued ) );
+$mailer->work();
+check( 2 === count( $GLOBALS['edoc_mail'] ), 'replayed or repeated issued notifications do not resend the invoice' );
+
+$issued['invoice']['erp_invoice_id'] = 43;
+$issued['command_id'] = wp_generate_uuid4();
+$GLOBALS['edoc_orders'][1]['meta']['_schrack_edoc_test_batch'] = 'synthetic';
+$bridge->invoice_endpoint( new WP_REST_Request( $issued ) );
+$mailer->work();
+check( 2 === count( $GLOBALS['edoc_mail'] ), 'a synthetic order never sends an invoice email' );
+unset( $GLOBALS['edoc_orders'][1]['meta']['_schrack_edoc_test_batch'] );
+
+$issued['invoice']['erp_invoice_id'] = 44;
+$issued['command_id'] = wp_generate_uuid4();
+$bridge->invoice_endpoint( new WP_REST_Request( $issued ) );
+$GLOBALS['edoc_mail_result'] = 'throw';
+$mailer->work();
+$mailer->work();
+check( 3 === count( $GLOBALS['edoc_mail'] ) && 'sending' === $GLOBALS['wpdb']->invoice_mail['1:44']['state'], 'interrupted mail handoff is never sent twice' );

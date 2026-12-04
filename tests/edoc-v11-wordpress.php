@@ -23,13 +23,22 @@ update_option( 'woocommerce_default_country', 'RO' );
 define( 'SCHRACK_WC_SYNC_VERSION', 'test-v1.1' );
 define( 'SCHRACK_WC_SYNC_PATH', dirname( __DIR__ ) . '/' );
 define( 'SCHRACK_WC_SYNC_URL', plugins_url( '/', __DIR__ ) );
-foreach ( array( 'settings', 'edoc-client', 'edoc-orders', 'edoc-commands', 'edoc-invoices', 'edoc-importer', 'edoc-bridge' ) as $class ) { require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-' . $class . '.php'; }
+foreach ( array( 'settings', 'edoc-client', 'edoc-orders', 'edoc-commands', 'edoc-invoices', 'edoc-invoice-mail', 'edoc-importer', 'edoc-bridge' ) as $class ) { require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-' . $class . '.php'; }
 $GLOBALS['edoc_v11_checks'] = 0;
 function edoc_expect( bool $yes, string $label ): void { ++$GLOBALS['edoc_v11_checks']; if ( ! $yes ) { throw new RuntimeException( 'FAILED: ' . $label ); } }
 function edoc_request( array $body, int $id ): WP_REST_Request { $r = new WP_REST_Request( 'POST' ); $r->set_url_params( array( 'id' => $id ) ); $r->set_header( 'Content-Type', 'application/json' ); $r->set_body( wp_json_encode( $body ) ); return $r; }
 function edoc_notes( int $id ): int { return count( wc_get_order_notes( array( 'order_id' => $id, 'limit' => 0 ) ) ); }
 $mail_calls = 0;
-add_filter( 'pre_wp_mail', static function () use ( &$mail_calls ) { ++$mail_calls; return false; } );
+$invoice_messages = array();
+add_filter( 'pre_wp_mail', static function ( $pre, $message ) use ( &$mail_calls, &$invoice_messages ) {
+	++$mail_calls;
+	$file = $message['attachments'][0] ?? '';
+	if ( 'invoice@example.invalid' === $message['to'] && is_readable( $file ) ) {
+		$invoice_messages[] = array( $file, file_get_contents( $file ) );
+		return true;
+	}
+	return false;
+}, 10, 2 );
 $http_calls = 0;
 add_filter( 'pre_http_request', static function ( $pre, $request, $url ) use ( &$http_calls ) {
 	++$http_calls;
@@ -47,7 +56,7 @@ $wpdb->query( "ALTER TABLE $commands DROP COLUMN kind" );
 update_option( 'schrack_edoc_schema', '2' );
 $bridge = new Schrack_EDoc_Bridge( new Schrack_Settings() );
 $bridge->init();
-edoc_expect( '3' === get_option( 'schrack_edoc_schema' ) && 'status' === $wpdb->get_var( $wpdb->prepare( "SELECT kind FROM $commands WHERE command_id=%s", $legacy_id ) ), 'real dbDelta upgrades existing journal rows' );
+edoc_expect( '4' === get_option( 'schrack_edoc_schema' ) && 'status' === $wpdb->get_var( $wpdb->prepare( "SELECT kind FROM $commands WHERE command_id=%s", $legacy_id ) ), 'real dbDelta upgrades existing journal rows' );
 $legacy_response = $bridge->status_endpoint( edoc_request( array( 'command_id' => $legacy_id, 'expected_version' => 1, 'status' => 'pending' ), 999999 ) );
 edoc_expect( array( 'ok' => true, 'legacy' => 'kept' ) === $legacy_response->get_data(), 'schema-2 status response replays without loading deleted order' );
 
@@ -132,6 +141,18 @@ edoc_expect( ! str_contains( $html, '<script>' ) && str_contains( $html, '&lt;sc
 $meta['state'] = 'cancelled'; $order->update_meta_data( '_edoc_invoice', $meta );
 edoc_expect( '' === $content->invoke( null, $order, false ), 'cancelled invoice hidden from customer panel' );
 edoc_expect( ! str_contains( $content->invoke( null, $order, true ), 'Descarcă PDF' ), 'cancelled admin invoice has no download link' );
+
+$order = wc_get_order( $id );
+$order->set_customer_id( 0 );
+$order->set_billing_email( 'invoice@example.invalid' );
+$order->save();
+$mailer = new Schrack_EDoc_Invoice_Mail( $bridge );
+edoc_expect( ! $invoice_messages, 'invoice callback leaves mail delivery to the worker' );
+$mailer->work();
+$mailer->work();
+edoc_expect( 1 === count( $invoice_messages ) && "%PDF-1.4\nsynthetic" === $invoice_messages[0][1] && ! file_exists( $invoice_messages[0][0] ), 'guest gets one PDF attachment and the temporary file is removed' );
+edoc_expect( 'Trimis' === Schrack_EDoc_Invoice_Mail::status( $id, 42 ), 'confirmed mail handoff is visible in the order admin' );
+
 $connection = Schrack_EDoc_Client::config(); $connection['enabled'] = false;
 update_option( Schrack_EDoc_Client::OPTION, $connection, false );
 echo 'OK: ' . $GLOBALS['edoc_v11_checks'] . ' real WooCommerce ' . $mode . " assertions\n";

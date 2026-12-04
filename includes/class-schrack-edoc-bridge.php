@@ -17,6 +17,7 @@ final class Schrack_EDoc_Bridge {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		$collate = $wpdb->get_charset_collate();
 		$orders = self::table( 'orders' ); $commands = self::table( 'commands' ); $nonces = self::table( 'nonces' );
+		$invoice_mail = self::table( 'invoice_mail' );
 		dbDelta( "CREATE TABLE $orders (
 			order_id bigint unsigned NOT NULL,
 			version bigint unsigned NOT NULL DEFAULT 0,
@@ -51,12 +52,26 @@ final class Schrack_EDoc_Bridge {
 			PRIMARY KEY  (nonce_hash),
 			KEY expiry (expires_at)
 		) $collate;" );
-		update_option( 'schrack_edoc_schema', '3', false );
+		dbDelta( "CREATE TABLE $invoice_mail (
+			order_id bigint unsigned NOT NULL,
+			erp_invoice_id bigint unsigned NOT NULL,
+			source char(64) NOT NULL,
+			state varchar(16) NOT NULL DEFAULT 'pending',
+			attempts int unsigned NOT NULL DEFAULT 0,
+			next_attempt bigint unsigned NOT NULL DEFAULT 0,
+			last_error varchar(255) NOT NULL DEFAULT '',
+			PRIMARY KEY  (order_id,erp_invoice_id),
+			KEY pending (state,next_attempt)
+		) $collate;" );
+		if ( $invoice_mail === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $invoice_mail ) ) ) ) {
+			update_option( 'schrack_edoc_schema', '4', false );
+		}
 	}
 
 	public function init(): void {
-		if ( '3' !== get_option( 'schrack_edoc_schema' ) ) { self::install(); }
+		if ( '4' !== get_option( 'schrack_edoc_schema' ) ) { self::install(); }
 		( new Schrack_EDoc_Invoices() )->init();
+		( new Schrack_EDoc_Invoice_Mail( $this ) )->init();
 		add_action( 'rest_api_init', array( $this, 'routes' ) );
 		add_filter( 'rest_post_dispatch', array( $this, 'private_response_headers' ), 10, 3 );
 		add_action( 'init', array( $this, 'schedule' ), 20 );
@@ -163,9 +178,17 @@ final class Schrack_EDoc_Bridge {
 		$body = Schrack_EDoc_Commands::invoice_body( $request->get_json_params() );
 		if ( is_wp_error( $body ) ) { return $body; }
 		$id = (int) $request['id'];
+		$invoice = $body['invoice'];
 		return $this->command( $id, 'invoice', $body,
-			static fn() => Schrack_EDoc_Commands::invoice_matches( $id, $body['invoice'] ),
-			static function () use ( $id, $body ) { Schrack_EDoc_Commands::apply_invoice( $id, $body['invoice'] ); return null; }
+			static fn() => Schrack_EDoc_Commands::invoice_matches( $id, $invoice ),
+			static function () use ( $id, $invoice ) { Schrack_EDoc_Commands::apply_invoice( $id, $invoice ); return null; },
+			static function () use ( $id, $invoice ) {
+				// A temporary queue error must leave the command ID available for an ERP retry.
+				if ( 'issued' === $invoice['state'] ) {
+					Schrack_EDoc_Invoice_Mail::enqueue( $id, $invoice['erp_invoice_id'] );
+				}
+				return null;
+			}
 		);
 	}
 

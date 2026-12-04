@@ -633,6 +633,7 @@ keeps `protocol_version: 1` and advertises `features: ["order_status", "order_ed
 "order_invoice"]` plus `plugin_version`; ERP can discover support before sending a
 new command. Existing status command hashes and stored responses remain compatible.
 Schema version 3 adds a `kind` column to the command journal without deleting rows.
+Schema version 4 adds the invoice email queue.
 
 `POST /wp-json/schrack-sync/v1/erp/orders/<id>/edit` accepts `command_id`,
 `expected_version` and at least one of `billing`, `shipping` or `line_items`.
@@ -672,6 +673,12 @@ state and **Descarcă PDF** for issued invoices). Signed-in order owners see
 or download link. **Actualizează factura** refreshes only that panel asynchronously;
 returning to a visible tab also performs a read, with no background polling or
 automatic retry of failed requests. The order form and its unsaved changes stay intact.
+New issued invoice callbacks queue an email with the PDF attachment to the order's
+billing address, including guest orders. The background worker checks that the
+invoice is still issued, retries known failures with backoff and records the result
+under **Factură eDoc**. Repeated callbacks do not resend the same invoice after
+handoff to WordPress. An interrupted handoff is shown as unconfirmed. Synthetic
+test orders are excluded.
 PDF links go through a nonce-protected WordPress proxy, which checks
 `edit_shop_orders` or the logged-in order owner on every request; guest orders have
 no customer download. The proxy HMAC-signs a GET to

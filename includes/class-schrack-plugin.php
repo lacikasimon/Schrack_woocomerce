@@ -218,6 +218,7 @@ class Schrack_Plugin {
 			'class-schrack-edoc-orders.php',
 			'class-schrack-edoc-commands.php',
 			'class-schrack-edoc-invoices.php',
+			'class-schrack-edoc-invoice-mail.php',
 			'class-schrack-edoc-importer.php',
 			'class-schrack-edoc-bridge.php',
 			'class-schrack-edoc-test-orders.php',
@@ -294,6 +295,8 @@ class Schrack_Plugin {
 		Schrack_Cron::clear_scheduled_actions();
 		require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-edoc-bridge.php';
 		Schrack_EDoc_Bridge::clear_schedule();
+		require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-edoc-invoice-mail.php';
+		Schrack_EDoc_Invoice_Mail::clear_schedule();
 		require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-cache-warmer.php';
 		Schrack_Cache_Warmer::clear_schedule();
 		require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-search-index.php';

@@ -91,6 +91,12 @@ final class Schrack_EDoc_Invoices {
 		if ( $admin ) { $html .= '<br>' . esc_html( (string) $invoice['total'] . ' ' . (string) $invoice['currency'] ) . '<br>' . esc_html( 'issued' === $invoice['state'] ? 'Emisă' : 'Anulată' ); }
 		$html .= '</p>';
 		if ( 'issued' === $invoice['state'] ) {
+			if ( $admin ) {
+				$mail_status = Schrack_EDoc_Invoice_Mail::status( $order->get_id(), (int) $invoice['erp_invoice_id'] );
+				if ( '' !== $mail_status ) {
+					$html .= '<p>' . esc_html( 'E-mail factură: ' . $mail_status ) . '</p>';
+				}
+			}
 			$url = add_query_arg( array( 'action' => 'schrack_edoc_invoice', 'order_id' => $order->get_id(), '_wpnonce' => wp_create_nonce( 'schrack_edoc_invoice_' . $order->get_id() ) ), admin_url( 'admin-post.php' ) );
 			$html .= '<p><a href="' . esc_url( $url ) . '">' . esc_html( $admin ? 'Descarcă PDF' : 'Descarcă factura (PDF)' ) . '</a></p>';
 		}
