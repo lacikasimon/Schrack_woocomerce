@@ -307,7 +307,7 @@ class Schrack_Cart_Checkout_Renderer {
 		<div class="woocommerce">
 			<div class="woocommerce-notices-wrapper"><?php echo wp_kses_post( $notices ); ?></div>
 			<form class="woocommerce-cart-form schrack-cart-checkout__cart-form" action="<?php echo esc_url( $this->current_url() ); ?>" method="post">
-				<table class="shop_table shop_table_responsive cart woocommerce-cart-form__contents" cellspacing="0">
+				<table class="shop_table cart woocommerce-cart-form__contents" cellspacing="0">
 					<thead>
 						<tr>
 							<th class="product-remove"><span class="screen-reader-text"><?php esc_html_e( 'Elimina produsul', 'schrack-woocommerce-sync' ); ?></span></th>
@@ -394,13 +394,13 @@ class Schrack_Cart_Checkout_Renderer {
 				<?php echo wp_kses_post( wc_get_formatted_cart_item_data( $cart_item ) ); ?>
 			</td>
 			<td class="product-price" data-title="<?php esc_attr_e( 'Pret', 'schrack-woocommerce-sync' ); ?>">
-				<?php echo wp_kses_post( $price ); ?>
+				<div class="schrack-cart-checkout__cart-amount"><?php echo wp_kses_post( $price ); ?></div>
 			</td>
 			<td class="product-quantity" data-title="<?php esc_attr_e( 'Cantitate', 'schrack-woocommerce-sync' ); ?>">
 				<?php echo apply_filters( 'woocommerce_cart_item_quantity', $this->quantity_control( $product, $cart_item_key, (int) $cart_item['quantity'] ), $cart_item_key, $cart_item ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 			</td>
 			<td class="product-subtotal" data-title="<?php esc_attr_e( 'Subtotal', 'schrack-woocommerce-sync' ); ?>">
-				<?php echo wp_kses_post( $subtotal ); ?>
+				<div class="schrack-cart-checkout__cart-amount"><?php echo wp_kses_post( $subtotal ); ?></div>
 			</td>
 		</tr>
 		<?php

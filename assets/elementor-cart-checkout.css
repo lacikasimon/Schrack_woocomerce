@@ -324,6 +324,36 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	color: #9f2426;
 }
 
+/* Reserve space for our notice icon even when WooCommerce or the theme styles it. */
+.schrack-cart-checkout .woocommerce :is(.woocommerce-info, .woocommerce-error, .woocommerce-message) {
+	padding-inline-start: 44px;
+	position: relative;
+}
+
+.schrack-cart-checkout .woocommerce :is(.woocommerce-info, .woocommerce-error, .woocommerce-message)::before {
+	align-items: center;
+	border: 1px solid currentColor;
+	border-radius: 50%;
+	color: inherit;
+	content: var(--schrack-notice-symbol, "i");
+	content: var(--schrack-notice-symbol, "i") / "";
+	display: inline-flex;
+	font: 700 12px/1 system-ui, sans-serif;
+	height: 18px;
+	inset: 13px auto auto 14px;
+	justify-content: center;
+	position: absolute;
+	width: 18px;
+}
+
+.schrack-cart-checkout .woocommerce-error {
+	--schrack-notice-symbol: "!";
+}
+
+.schrack-cart-checkout .woocommerce-message {
+	--schrack-notice-symbol: "✓";
+}
+
 .schrack-cart-checkout .woocommerce table.shop_table {
 	background: #fff;
 	border: 1px solid var(--schrack-cart-border);
@@ -367,6 +397,10 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	min-width: 0;
 	padding-left: 6px;
 	padding-right: 6px;
+}
+
+.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart tr.cart_item td {
+	background: transparent;
 }
 
 .schrack-cart-checkout .woocommerce table.shop_table th,
@@ -443,6 +477,19 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	font-size: 13px;
 	font-weight: 700;
 	justify-content: flex-end;
+	line-height: 1.3;
+}
+
+.schrack-cart-checkout__cart-amount {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+
+.schrack-cart-checkout__cart-amount small {
+	display: block;
+	font-size: 11px;
+	font-weight: 500;
 	line-height: 1.3;
 }
 
@@ -561,6 +608,7 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 }
 
 .schrack-cart-checkout .woocommerce .quantity .qty {
+	appearance: textfield;
 	border-radius: 0;
 	flex: none;
 	height: 38px !important;
@@ -569,6 +617,12 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	min-width: 0;
 	padding: 0 !important;
 	width: 42px !important;
+}
+
+.schrack-cart-checkout .woocommerce .quantity .qty::-webkit-inner-spin-button,
+.schrack-cart-checkout .woocommerce .quantity .qty::-webkit-outer-spin-button {
+	-webkit-appearance: none;
+	margin: 0;
 }
 
 .schrack-cart-checkout .woocommerce .quantity .schrack-cart-qty-button,
@@ -736,12 +790,18 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 .schrack-cart-checkout .woocommerce button.button:disabled[disabled],
 .schrack-cart-checkout .woocommerce input.button:disabled,
 .schrack-cart-checkout .woocommerce input.button:disabled[disabled] {
-	background: #c8ced7 !important;
-	border-color: #c8ced7 !important;
-	color: #fff !important;
+	background: #edf0f4 !important;
+	border-color: #d9dee7 !important;
+	color: #4a5766 !important;
 	cursor: not-allowed;
 	opacity: 1;
 	transform: none;
+}
+
+.schrack-cart-checkout :is(.button, .schrack-cart-qty-button, .remove, .showlogin, .showcoupon):focus-visible,
+.schrack-cart-checkout__continue a:focus-visible {
+	outline: 2px solid var(--schrack-cart-accent);
+	outline-offset: 2px;
 }
 
 .schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.actions {
@@ -775,10 +835,6 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	display: block !important;
 	line-height: 43px !important;
 	padding: 0 12px !important;
-}
-
-.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.actions > .button {
-	float: right;
 }
 
 .schrack-cart-checkout__woocommerce-checkout .woocommerce-form-coupon-toggle {
@@ -853,10 +909,10 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 		display: grid !important;
 		gap: 8px 10px;
 		grid-template-areas:
-			"thumb name remove"
-			"thumb price remove"
-			"qty qty subtotal";
-		grid-template-columns: 56px minmax(0, 1fr) 26px;
+			"thumb name name remove"
+			"thumb price price remove"
+			var(--schrack-cart-card-footer, "qty qty subtotal subtotal");
+		grid-template-columns: 56px repeat(2, minmax(0, 1fr)) 26px;
 		padding: 10px;
 		width: 100%;
 	}
@@ -909,6 +965,8 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.product-subtotal {
 		align-items: center;
 		color: var(--schrack-cart-text);
+		flex-wrap: wrap;
+		gap: 4px 7px;
 		grid-area: subtotal;
 		justify-content: flex-end;
 		padding-top: 6px !important;
@@ -936,7 +994,6 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.product-subtotal::before {
 		content: "Subtotal";
-		margin-right: 7px;
 	}
 
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart .product-thumbnail img {
@@ -987,6 +1044,12 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	.schrack-cart-checkout .woocommerce input.button {
 		float: none;
 		width: 100%;
+	}
+}
+
+@container (max-width: 330px) {
+	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart tbody tr.cart_item {
+		--schrack-cart-card-footer: "qty qty qty qty" "subtotal subtotal subtotal subtotal";
 	}
 }
 
@@ -1632,14 +1695,14 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 
 .schrack-cart-checkout__continue a {
 	background: #fff !important;
-	border-color: color-mix(in srgb, var(--schrack-cart-accent) 28%, var(--schrack-cart-border));
+	border-color: color-mix(in srgb, var(--schrack-cart-accent) 28%, var(--schrack-cart-border)) !important;
 	color: var(--schrack-cart-accent) !important;
 }
 
 .schrack-cart-checkout__continue a:hover,
 .schrack-cart-checkout__continue a:focus {
 	background: color-mix(in srgb, var(--schrack-cart-accent) 8%, #fff) !important;
-	border-color: color-mix(in srgb, var(--schrack-cart-accent) 40%, var(--schrack-cart-border));
+	border-color: color-mix(in srgb, var(--schrack-cart-accent) 40%, var(--schrack-cart-border)) !important;
 	color: var(--schrack-cart-accent) !important;
 }
 
@@ -1743,10 +1806,10 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 		display: grid !important;
 		gap: 8px 10px;
 		grid-template-areas:
-			"thumb name remove"
-			"thumb price remove"
-			"qty qty subtotal";
-		grid-template-columns: 56px minmax(0, 1fr) 26px;
+			"thumb name name remove"
+			"thumb price price remove"
+			var(--schrack-cart-card-footer, "qty qty subtotal subtotal");
+		grid-template-columns: 56px repeat(2, minmax(0, 1fr)) 26px;
 		padding: 10px;
 		width: 100%;
 	}
@@ -1798,6 +1861,8 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.product-subtotal {
 		align-items: center;
 		color: var(--schrack-cart-text);
+		flex-wrap: wrap;
+		gap: 4px 7px;
 		grid-area: subtotal;
 		justify-content: flex-end;
 		padding-top: 6px !important;
@@ -1825,7 +1890,6 @@ body:has(.schrack-cart-checkout) .elementor-widget-schrack_cart_checkout > .elem
 
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart td.product-subtotal::before {
 		content: "Subtotal";
-		margin-right: 7px;
 	}
 
 	.schrack-cart-checkout__woocommerce-cart .woocommerce table.shop_table.cart .product-thumbnail img {

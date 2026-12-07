@@ -14,7 +14,7 @@ final class Schrack_Checkout_Identity {
 	public function fields( array $fields ): array {
 		$fields['billing']['schrack_billing_cnp'] = array(
 			'type'              => 'text',
-			'label'             => __( 'CNP (persoană fizică, opțional)', 'schrack-woocommerce-sync' ),
+			'label'             => __( 'CNP pentru persoană fizică', 'schrack-woocommerce-sync' ),
 			'required'          => false,
 			'priority'          => 36,
 			'class'             => array( 'form-row-wide' ),
@@ -24,7 +24,7 @@ final class Schrack_Checkout_Identity {
 		);
 		$fields['billing']['billing_vat_number'] = array(
 			'type'              => 'text',
-			'label'             => __( 'CUI (pentru firmă, opțional)', 'schrack-woocommerce-sync' ),
+			'label'             => __( 'CUI pentru firmă', 'schrack-woocommerce-sync' ),
 			'required'          => false,
 			'priority'          => 37,
 			'class'             => array( 'form-row-wide' ),
