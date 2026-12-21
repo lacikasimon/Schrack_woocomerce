@@ -147,6 +147,7 @@ class Schrack_Plugin {
 		$this->b2b_pricing->init();
 		$this->newsletter = new Schrack_Newsletter();
 		$this->newsletter->init();
+		add_action( 'before_woocommerce_init', array( $this, 'configure_cash_on_delivery' ) );
 		( new Schrack_Checkout_Identity() )->init();
 		( new Schrack_Store_Policies() )->init();
 		$this->return_manager = new Schrack_Return_Manager();
@@ -175,6 +176,31 @@ class Schrack_Plugin {
 		}
 
 		add_action( 'admin_notices', array( $this, 'dependency_notices' ) );
+	}
+
+	/**
+	 * Enable the native gateway once on install or Git update. Subsequent
+	 * changes, including disabling it, belong to WooCommerce payment settings.
+	 */
+	public function configure_cash_on_delivery(): void {
+		if ( 'yes' === get_option( 'schrack_cod_configured' ) ) {
+			return;
+		}
+
+		$stored = get_option( 'woocommerce_cod_settings', array() );
+		if ( ! is_array( $stored ) ) {
+			return;
+		}
+
+		$settings            = $stored;
+		$settings['enabled'] = 'yes';
+		$settings['title']   = 'Ramburs – plată la livrare';
+		$settings['description']  ??= 'Plătești la primirea comenzii.';
+		$settings['instructions'] ??= 'Plata se face la primirea comenzii.';
+
+		if ( $stored === $settings || update_option( 'woocommerce_cod_settings', $settings ) ) {
+			update_option( 'schrack_cod_configured', 'yes' );
+		}
 	}
 
 	/**

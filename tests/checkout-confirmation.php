@@ -106,6 +106,7 @@ namespace {
 	class WooCommerce {}
 	class WC_Order {
 		public string $status = 'processing';
+		public string $payment_method = 'test_gateway';
 		public int $customer_id = 0;
 		public bool $require_payment = false;
 		public function get_id(): int { return 42; }
@@ -121,12 +122,15 @@ namespace {
 		public function get_order_number(): string { return 'TEST-42'; }
 		public function get_billing_email(): string { return 'buyer@example.test'; }
 		public function get_formatted_order_total(): string { return '100 lei'; }
-		public function get_payment_method_title(): string { return 'Card'; }
-		public function get_payment_method(): string { return 'test_gateway'; }
+		public function get_payment_method_title(): string { return 'cod' === $this->payment_method ? 'Ramburs – plată la livrare' : 'Card'; }
+		public function get_payment_method(): string { return $this->payment_method; }
 		public function get_checkout_order_received_url(): string { return '/checkout/order-received/42/?key=test-order-key'; }
 		public function get_checkout_payment_url(): string { return '/checkout/order-pay/42/?key=test-order-key'; }
 	}
 
+	if ( is_file( $source . '/src/Enums/OrderStatus.php' ) ) {
+		require_once $source . '/src/Enums/OrderStatus.php';
+	}
 	require $source . '/includes/shortcodes/class-wc-shortcode-checkout.php';
 	require __DIR__ . '/../includes/class-schrack-cart-checkout-renderer.php';
 	$order = new WC_Order();
@@ -172,6 +176,14 @@ namespace {
 			verify_confirmation( str_contains( $widget_html, 'is-order-received' ) && str_contains( $widget_html, 'Plata a fost efectuată cu succes.' ), $mode . ': every widget must show confirmation for a paid payment return.' );
 		}
 	}
+	$order->payment_method = 'cod';
+	$order->status = 'processing';
+	foreach ( array( 'order-pay', 'order-received' ) as $endpoint ) {
+		$html = render_confirmation( $endpoint );
+		verify_confirmation( str_contains( $html, 'Ramburs – plată la livrare' ) && ! str_contains( $html, 'Plata a fost efectuată cu succes.' ), 'COD confirms the order without claiming payment.' );
+		verify_confirmation( in_array( 'woocommerce_thankyou_cod', $events, true ), 'Native COD instructions must run.' );
+	}
+	$order->payment_method = 'test_gateway';
 	foreach ( array( 'pending', 'failed', 'on-hold', 'cancelled', 'refunded' ) as $status ) {
 		$order->status = $status;
 		$html = render_confirmation( 'order-pay' );

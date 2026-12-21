@@ -856,7 +856,8 @@ class Schrack_Cart_Checkout_Renderer {
 			// WooCommerce calls this with an order only after its access checks pass.
 			$show_summary = true;
 
-			return $received_order->is_paid() && ! $received_order->needs_payment()
+			// COD can be processing before money is collected. Keep the order receipt and native gateway instructions.
+			return 'cod' !== $received_order->get_payment_method() && $received_order->is_paid() && ! $received_order->needs_payment()
 				? esc_html__( 'Plata a fost efectuată cu succes. Îți mulțumim pentru comandă!', 'schrack-woocommerce-sync' )
 				: $text;
 		};

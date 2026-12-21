@@ -19,7 +19,9 @@ It must not be used for supplier order submission. Order related SOAP methods, i
 
 ## Store policies and NETOPIA checkout
 
-The Romanian shop uses the existing public WordPress pages `terms-conditions`, `privacy`, `refund-and-returns-policy` and `contact-2`. The plugin renders their storefront content from `templates/store-info.php` without changing the saved Elementor documents. The old `terms-and-conditions` URL redirects to the shop terms. Keep the four pages published. The classic WooCommerce checkout and registration use the same policy links. Removing the plugin restores the previous page content and WooCommerce settings.
+The Romanian shop uses the existing public WordPress pages `terms-conditions`, `privacy`, `refund-and-returns-policy` and `contact-2`. The plugin renders their storefront content from `templates/store-info.php` without changing the saved Elementor documents. The old `terms-and-conditions` URL redirects to the shop terms. Keep the four pages published. The classic WooCommerce checkout and registration use the same policy links. Removing the plugin restores the previous page content and policy links.
+
+On the first WooCommerce startup after installing or updating to 0.1.165, the plugin enables the native cash on delivery gateway (`cod`) once and sets its title to **Ramburs – plată la livrare**. Existing shipping restrictions, descriptions and instructions are preserved. Manage shipping methods, virtual order eligibility or disable the gateway under **WooCommerce → Settings → Payments**. These settings persist if the plugin is removed.
 
 Use **WooCommerce → Date magazin și politici** to check the public address, notification mailbox, delivery estimate, cost description and battery installation scope. These texts do not change shipping zones, rates or payment configuration. Verify actual options in **WooCommerce → Settings → Shipping** before applying for payment processing. After a Git update, purge any stale HTML or CDN cache and check the footer, checkout and policy pages as a guest.
 

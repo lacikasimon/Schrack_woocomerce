@@ -57,6 +57,9 @@ WC()->customer->set_shipping_country( 'RO' );
 WC()->cart->empty_cart();
 WC()->cart->add_to_cart( $product->get_id() );
 WC()->cart->calculate_totals();
+$gateways = WC()->payment_gateways()->get_available_payment_gateways();
+$check( ( $gateways['cod'] ?? null ) instanceof WC_Gateway_COD, 'Native cash on delivery unavailable for a physical product' );
+$check( 'Ramburs – plată la livrare' === $gateways['cod']->get_title(), 'Wrong checkout title for cash on delivery' );
 $header = ( new Schrack_Header_Renderer() )->cart_total_fragment();
 $check( str_contains( apply_filters( 'woocommerce_order_button_text', 'Trimite comanda' ), 'obligație de plată' ), 'Order button text' );
 // wp_kses_post normalizes numeric currency entities (e.g. &#36; becomes &#036;).
