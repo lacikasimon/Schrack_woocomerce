@@ -1,0 +1,73 @@
+<?php
+/** Schrack price-unit audit. All actions run through authenticated admin AJAX. */
+defined( 'ABSPATH' ) || exit;
+?>
+<div class="wrap schrack-sync-admin" id="schrack-price-review"
+	data-nonce="<?php echo esc_attr( wp_create_nonce( Schrack_Price_Review::ACTION ) ); ?>"
+	data-currency="<?php echo esc_attr( get_woocommerce_currency() ); ?>"
+	data-decimals="<?php echo (int) wc_get_price_decimals(); ?>">
+	<h1>Prețuri unitare Schrack</h1>
+	<?php $this->render_tabs( 'units' ); ?>
+	<section class="schrack-panel">
+		<h2>Verifică prețurile din magazin</h2>
+		<p>Analiza include toate produsele Schrack importate, inclusiv cele fără stoc. Folosește ultima ofertă salvată și baza de preț din catalog (Preț unitar). Cantitatea din ambalaj (VPE) nu stabilește prețul.</p>
+		<p>Previzualizarea nu modifică produsele. Prețurile propuse includ adaosul, TVA și rotunjirea configurate în magazin. Prețurile manuale, promoțiile și cazurile neclare se verifică separat.</p>
+		<div class="spr-controls">
+			<button class="button button-primary" type="button" data-op="preview" disabled>Previzualizare nouă</button>
+			<button class="button" type="button" data-op="pause" hidden>Pauză</button>
+			<button class="button" type="button" data-op="resume" hidden>Continuă</button>
+			<button class="button" type="button" data-op="status">Actualizează starea</button>
+		</div>
+		<p data-progress role="status" aria-live="polite">Se citește starea…</p>
+		<progress hidden aria-label="Progresul operației"></progress>
+		<p class="description">Păstrează fila deschisă și vizibilă în timpul procesării. Poți continua de la ultimul lot salvat.</p>
+		<p data-error role="alert"></p>
+		<noscript>Activează JavaScript pentru a verifica și corecta prețurile.</noscript>
+	</section>
+	<section class="schrack-panel" data-results hidden>
+		<h2>Rezultatele verificării</h2>
+		<dl class="spr-counts">
+			<?php foreach ( array( 'scanned' => 'Verificate', 'pending' => 'De corectat', 'protected' => 'Protejate', 'review' => 'De verificat', 'fixed' => 'Corectate', 'changed' => 'Omise', 'failed' => 'Erori' ) as $key => $label ) : ?>
+				<div><dt><?php echo esc_html( $label ); ?></dt><dd data-count="<?php echo esc_attr( $key ); ?>">0</dd></div>
+			<?php endforeach; ?>
+		</dl>
+		<div class="spr-controls">
+			<button class="button button-primary" type="button" data-op="apply" disabled>Corectează toate prețurile eligibile</button>
+			<span class="description">Se aplică tuturor paginilor, indiferent de filtru. Pentru un singur produs, folosește butonul din rând.</span>
+		</div>
+		<form class="spr-controls" data-search>
+			<label>SKU <input type="search" name="sku" placeholder="Caută după cod" maxlength="100"></label>
+			<label>Stare
+				<select name="status">
+					<option value="">Toate rezultatele</option>
+					<option value="pending">De corectat</option>
+					<option value="protected">Protejate</option>
+					<option value="review">De verificat</option>
+					<option value="fixed">Corectate</option>
+					<option value="changed">Omise</option>
+					<option value="failed">Erori</option>
+				</select>
+			</label>
+			<button type="submit" class="button">Filtrează</button>
+			<div class="spr-controls spr-pager">
+				<button type="button" class="button" data-op="prev" aria-label="Pagina anterioară">‹</button>
+				<span data-page></span>
+				<button type="button" class="button" data-op="next" aria-label="Pagina următoare">›</button>
+			</div>
+		</form>
+		<div class="spr-table">
+			<table class="widefat striped">
+				<thead><tr>
+					<th>Produs / SKU</th>
+					<th>Ofertă / cantitate</th>
+					<th>Cost unitar<br>actual → propus</th>
+					<th>Preț obișnuit<br>actual → propus</th>
+					<th>Rezultat</th>
+					<th>Acțiune</th>
+				</tr></thead>
+				<tbody></tbody>
+			</table>
+		</div>
+		<p class="description">Tabelul păstrează valorile de la previzualizare. Produsele modificate între timp sunt omise. Rulează o analiză nouă pentru a le verifica.</p>
+	</section>
+</div>

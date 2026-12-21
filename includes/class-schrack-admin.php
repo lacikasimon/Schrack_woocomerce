@@ -157,6 +157,15 @@ class Schrack_Admin {
 
 		add_submenu_page(
 			'woocommerce',
+			'Prețuri unitare Schrack',
+			'Prețuri unitare Schrack',
+			self::CAPABILITY,
+			'schrack-sync-price-units',
+			array( $this, 'render_price_units_page' )
+		);
+
+		add_submenu_page(
+			'woocommerce',
 			__( 'Clienti B2B', 'schrack-woocommerce-sync' ),
 			__( 'Clienti B2B', 'schrack-woocommerce-sync' ),
 			self::CAPABILITY,
@@ -223,6 +232,9 @@ class Schrack_Admin {
 
 		wp_enqueue_style( 'schrack-wc-sync-admin', SCHRACK_WC_SYNC_URL . 'assets/admin.css', array(), (string) filemtime( SCHRACK_WC_SYNC_PATH . 'assets/admin.css' ) );
 		wp_enqueue_script( 'schrack-wc-sync-admin', SCHRACK_WC_SYNC_URL . 'assets/admin.js', array(), SCHRACK_WC_SYNC_VERSION, true );
+		if ( str_contains( $hook_suffix, 'schrack-sync-price-units' ) ) {
+			wp_enqueue_script( 'schrack-price-review', SCHRACK_WC_SYNC_URL . 'assets/admin-price-review.js', array(), SCHRACK_WC_SYNC_VERSION, true );
+		}
 		if ( str_contains( $hook_suffix, 'schrack-sync-export' ) ) {
 			wp_enqueue_script( 'schrack-wc-product-transfer', SCHRACK_WC_SYNC_URL . 'assets/product-transfer.js', array( 'schrack-wc-sync-admin' ), (string) filemtime( SCHRACK_WC_SYNC_PATH . 'assets/product-transfer.js' ), true );
 		}
@@ -1380,6 +1392,11 @@ class Schrack_Admin {
 		include SCHRACK_WC_SYNC_PATH . 'templates/admin-settings.php';
 	}
 
+	public function render_price_units_page(): void {
+		$this->assert_can_manage();
+		include SCHRACK_WC_SYNC_PATH . 'templates/admin-price-review.php';
+	}
+
 	/**
 	 * Renders category markups page.
 	 */
@@ -2261,6 +2278,7 @@ class Schrack_Admin {
 		$tabs = array(
 			'settings' => array( 'label' => __( 'Settings', 'schrack-woocommerce-sync' ), 'slug' => 'schrack-sync' ),
 			'markups'  => array( 'label' => __( 'Category Markups', 'schrack-woocommerce-sync' ), 'slug' => 'schrack-sync-markups' ),
+			'units'    => array( 'label' => 'Prețuri unitare Schrack', 'slug' => 'schrack-sync-price-units' ),
 			'b2b'      => array( 'label' => __( 'Clienti B2B', 'schrack-woocommerce-sync' ), 'slug' => 'schrack-sync-b2b' ),
 			'manual'   => array( 'label' => __( 'Manual Sync', 'schrack-woocommerce-sync' ), 'slug' => 'schrack-sync-manual' ),
 			'export'   => array( 'label' => __( 'Product / Category Export / Import', 'schrack-woocommerce-sync' ), 'slug' => 'schrack-sync-export' ),

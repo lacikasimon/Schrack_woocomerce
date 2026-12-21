@@ -164,6 +164,7 @@ class Schrack_Plugin {
 		add_action( 'wp_footer', array( $this, 'render_support_widget' ), 5 );
 
 		if ( is_admin() ) {
+			add_action( 'wp_ajax_' . Schrack_Price_Review::ACTION, array( new Schrack_Price_Review( $this->settings ), 'ajax' ) );
 			$this->admin = new Schrack_Admin( $this->settings, $this->logger, $this->cron, $this->product_exporter, $this->product_importer );
 			$this->admin->init();
 
@@ -213,6 +214,8 @@ class Schrack_Plugin {
 			'class-schrack-memory-guard.php',
 			'class-schrack-category-markup.php',
 			'class-schrack-manual-price.php',
+			'class-schrack-price-unit.php',
+			'class-schrack-price-review.php',
 			'class-schrack-category-csv-importer.php',
 			'class-schrack-product-exporter.php',
 			'class-schrack-product-importer.php',

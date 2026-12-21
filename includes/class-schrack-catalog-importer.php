@@ -1307,7 +1307,7 @@ class Schrack_Catalog_Importer {
 		}
 
 		$delimiter   = $this->detect_csv_delimiter_from_line( $first_line );
-		$raw_headers = str_getcsv( $first_line, $delimiter );
+		$raw_headers = str_getcsv( $first_line, $delimiter, '"', '\\' );
 		$headers     = $this->normalize_csv_headers( $raw_headers );
 
 		if ( empty( $headers ) ) {
@@ -1341,7 +1341,7 @@ class Schrack_Catalog_Importer {
 		$first_row         = array();
 		$write_failed      = false;
 
-		while ( false !== ( $values = fgetcsv( $handle, 0, $delimiter ) ) ) {
+		while ( false !== ( $values = fgetcsv( $handle, 0, $delimiter, '"', '\\' ) ) ) {
 			if ( $this->csv_values_are_blank( $values ) ) {
 				continue;
 			}
@@ -1971,7 +1971,7 @@ class Schrack_Catalog_Importer {
 		}
 
 		$delimiter   = $this->detect_csv_delimiter_from_line( $first_line );
-		$raw_headers = str_getcsv( $first_line, $delimiter );
+		$raw_headers = str_getcsv( $first_line, $delimiter, '"', '\\' );
 		$headers     = $this->normalize_csv_headers( $raw_headers );
 
 		if ( empty( $headers ) ) {
@@ -1984,7 +1984,7 @@ class Schrack_Catalog_Importer {
 		$capped_early = false;
 		$line_number  = 0;
 
-		while ( false !== ( $values = fgetcsv( $handle, 0, $delimiter ) ) ) {
+		while ( false !== ( $values = fgetcsv( $handle, 0, $delimiter, '"', '\\' ) ) ) {
 			if ( count( $rows ) >= $limit ) {
 				break;
 			}
@@ -2397,7 +2397,7 @@ class Schrack_Catalog_Importer {
 		}
 
 		$delimiter        = $this->detect_csv_delimiter( $lines );
-		$raw_headers      = str_getcsv( array_shift( $lines ), $delimiter );
+		$raw_headers      = str_getcsv( array_shift( $lines ), $delimiter, '"', '\\' );
 		$headers          = $this->normalize_csv_headers( $raw_headers );
 		$items            = array();
 		$rows_seen        = 0;
@@ -2415,7 +2415,7 @@ class Schrack_Catalog_Importer {
 				continue;
 			}
 
-			$row = $this->combine_csv_row( $headers, str_getcsv( $line, $delimiter ) );
+			$row = $this->combine_csv_row( $headers, str_getcsv( $line, $delimiter, '"', '\\' ) );
 
 			if ( empty( $row ) ) {
 				continue;
@@ -2609,7 +2609,7 @@ class Schrack_Catalog_Importer {
 			// kg, V), not the product's sales unit. Only accept that generic key at
 			// product level; nested fallbacks must use an explicit sales-unit name.
 			'unit'              => sanitize_text_field( $get_direct( array( 'unit', 'uom', 'measure', 'unitatedemasura', 'mengeneinheit', 'salesunit' ) ) ?: $get( array( 'unitatedemasura', 'mengeneinheit', 'salesunit', 'orderunit', 'salesuom' ) ) ),
-			'price_unit'        => sanitize_text_field( $get( array( 'pretunitar', 'pret_unitar', 'priceunit', 'price_unit', 'pricingunit' ) ) ),
+			'price_unit'        => sanitize_text_field( $get( Schrack_Price_Unit::KEYS ) ),
 			'package_quantity'  => sanitize_text_field( $get( array( 'vpe', 'packquantity', 'packagequantity', 'packagingunit', 'packagingquantity' ) ) ),
 			'catalog_status'    => sanitize_text_field( $get( array( 'catalog_status', 'status' ) ) ),
 			// The merchandising "discount group" name (e.g. "EGLO Light", "Eglo Connect") is really a
@@ -3344,7 +3344,7 @@ class Schrack_Catalog_Importer {
 		$best_columns = 0;
 
 		foreach ( $candidates as $candidate ) {
-			$columns = count( str_getcsv( $first_line, $candidate ) );
+			$columns = count( str_getcsv( $first_line, $candidate, '"', '\\' ) );
 
 			if ( $columns > $best_columns ) {
 				$best         = $candidate;

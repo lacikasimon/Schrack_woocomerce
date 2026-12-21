@@ -537,6 +537,11 @@ class Schrack_Product_Mapper {
 			$stored = (string) get_post_meta( $product_id, $meta_key, true );
 
 			if ( '' !== $stored && hash_equals( $stored, $fingerprint ) ) {
+				// A matching fingerprint only describes the input row. Older imports
+				// and CSV transfers can lack the persisted pricing basis.
+				if ( 'schrack' === $source && Schrack_Manual_Price::is_supplier_product( $product_id, array( 'schrack' ) ) ) {
+					Schrack_Price_Unit::import_basis( $product_id, $sku, $data );
+				}
 				return array(
 					'product_id'      => $product_id,
 					'status'          => 'unchanged',
@@ -774,12 +779,15 @@ class Schrack_Product_Mapper {
 			throw new RuntimeException( 'WooCommerce product was not found.' );
 		}
 
-		if ( ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack', 'telesystem' ) ) ) {
+		if ( ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack' ) ) ) {
 			return (float) $product->get_price( 'edit' );
 		}
 
-		$price_unit      = $this->product_price_unit( $product_id, $product );
-		$purchase_price  = $this->unit_purchase_price( $raw_purchase_price, $price_unit );
+		$price_unit = $this->product_price_unit( $product_id, $product );
+		if ( null === $price_unit ) {
+			return (float) $product->get_price( 'edit' );
+		}
+		$purchase_price  = Schrack_Price_Unit::cost( $raw_purchase_price, $price_unit );
 		$automatic_price = $this->markup->calculate_sale_price( $purchase_price, $product_id );
 		$resolution      = Schrack_Manual_Price::resolve_product( $product, $automatic_price );
 		$sale_price      = $resolution['price'];
@@ -817,13 +825,16 @@ class Schrack_Product_Mapper {
 	 * Updates price metadata and WooCommerce lookup rows without loading the product object.
 	 */
 	public function update_price_fast( int $product_id, float $purchase_price ): float {
-		if ( ! Schrack_Manual_Price::is_supplier_product( $product_id, array( 'schrack', 'telesystem' ) ) ) {
+		if ( ! Schrack_Manual_Price::is_supplier_product( $product_id, array( 'schrack' ) ) ) {
 			return (float) get_post_meta( $product_id, '_price', true );
 		}
 
 		$raw_purchase_price = max( 0.0, $purchase_price );
 		$price_unit         = $this->product_price_unit( $product_id );
-		$purchase_price     = $this->unit_purchase_price( $raw_purchase_price, $price_unit );
+		if ( null === $price_unit ) {
+			return (float) get_post_meta( $product_id, '_price', true );
+		}
+		$purchase_price  = Schrack_Price_Unit::cost( $raw_purchase_price, $price_unit );
 		$automatic_price = $this->markup->calculate_sale_price( $purchase_price, $product_id );
 		$resolution      = Schrack_Manual_Price::resolve_product_id( $product_id, $automatic_price );
 		$sale_price      = $resolution['price'];
@@ -861,29 +872,25 @@ class Schrack_Product_Mapper {
 	}
 
 	/**
-	 * Returns the positive catalog price unit stored for a Schrack product.
-	 * PretUnitar is 100 for products quoted per 100 metres and 1 otherwise.
+	 * Recover the quotation basis before computing either an object or a fast
+	 * update. Never turn conflicting evidence into a default package price.
 	 */
-	private function product_price_unit( int $product_id, ?WC_Product $product = null ): float {
-		$value = $product instanceof WC_Product
-			? $product->get_meta( '_schrack_price_unit', true )
-			: get_post_meta( $product_id, '_schrack_price_unit', true );
-
-		if ( ! is_scalar( $value ) ) {
-			return 1.0;
+	private function product_price_unit( int $product_id, ?WC_Product $product = null ): ?float {
+		$basis = Schrack_Price_Unit::for_product( $product ?? $product_id );
+		if ( '' !== $basis['error'] ) {
+			$this->logger->warning( 'price', $basis['error'], null, array( 'product_id' => $product_id ) );
+			return null;
+		}
+		if ( 'catalog' === $basis['source'] ) {
+			if ( $product ) {
+				$product->update_meta_data( Schrack_Price_Unit::META, $basis['unit'] );
+			} else {
+				update_post_meta( $product_id, Schrack_Price_Unit::META, $basis['unit'] );
+			}
 		}
 
-		$value = str_replace( ',', '.', trim( (string) $value ) );
-		$unit  = is_numeric( $value ) ? (float) $value : 1.0;
-
-		return $unit > 0.0 ? $unit : 1.0;
-	}
-
-	/**
-	 * Converts a quoted package price to one WooCommerce sale unit.
-	 */
-	private function unit_purchase_price( float $raw_purchase_price, float $price_unit ): float {
-		return max( 0.0, $raw_purchase_price ) / ( $price_unit > 0.0 ? $price_unit : 1.0 );
+		// Keep the legacy single-unit default only for feeds without a basis.
+		return $basis['unit'] ?? 1.0;
 	}
 
 	/**
@@ -1130,14 +1137,12 @@ class Schrack_Product_Mapper {
 
 		$product->update_meta_data( '_schrack_catalog_source', $source );
 		$this->update_optional_meta( $product, '_schrack_supplier', $data, 'supplier', $is_new );
-		$product->update_meta_data( '_schrack_raw_feed_data', wp_json_encode( is_array( $data['raw_feed_data'] ?? null ) ? $data['raw_feed_data'] : array() ) );
-
 		if ( 'schrack' === $source ) {
+			Schrack_Price_Unit::import_basis( $product, $source_item, $data );
 			$product->update_meta_data( '_schrack_item_number', $source_item );
 			$this->update_optional_meta( $product, '_schrack_ean', $data, 'ean', $is_new );
 			$this->update_optional_meta( $product, '_schrack_manufacturer', $data, 'manufacturer', $is_new );
 			$this->update_optional_meta( $product, '_schrack_unit', $data, 'unit', $is_new );
-			$this->update_optional_meta( $product, '_schrack_price_unit', $data, 'price_unit', $is_new );
 			$this->update_optional_meta( $product, '_schrack_package_quantity', $data, 'package_quantity', $is_new );
 			$this->update_optional_meta( $product, '_schrack_catalog_status', $data, 'catalog_status', $is_new );
 			$this->update_optional_meta( $product, '_schrack_product_line', $data, 'product_line', $is_new );
@@ -1151,6 +1156,7 @@ class Schrack_Product_Mapper {
 			$product->delete_meta_data( '_schrack_item_number' );
 		}
 
+		$product->update_meta_data( '_schrack_raw_feed_data', wp_json_encode( is_array( $data['raw_feed_data'] ?? null ) ? $data['raw_feed_data'] : array() ) );
 		$this->update_product_image_url( $product, $data, $is_new );
 
 		if ( $is_new || ! empty( $data['category_path'] ) ) {

@@ -95,7 +95,7 @@ class Schrack_Price_Sync {
 	public function sync_product( int $product_id ): ?float {
 		$product = wc_get_product( $product_id );
 
-		if ( ! $product instanceof WC_Product || ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack', 'telesystem' ) ) ) {
+		if ( ! $product instanceof WC_Product || ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack' ) ) ) {
 			return null;
 		}
 
@@ -389,7 +389,7 @@ class Schrack_Price_Sync {
 	 * product mapper applies the catalog-stored divisor exactly once.
 	 */
 	private function is_price_unit_key( string $key ): bool {
-		return 'pretunitar' === strtolower( preg_replace( '/[^a-z0-9]+/i', '', $key ) ?? '' );
+		return in_array( Schrack_Price_Unit::key( $key ), Schrack_Price_Unit::KEYS, true );
 	}
 
 	/**

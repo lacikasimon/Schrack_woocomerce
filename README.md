@@ -187,6 +187,19 @@ sale_price = purchase_price * (1 + markup / 100) * (1 + vat_rate / 100)
 
 The catalog's `PretUnitar` value is stored per Schrack product. Every later price sync divides the quoted purchase price by that positive value exactly once, before markup and VAT are applied. This converts package quotations such as a cable price per 100 metres into the price per metre.
 
+### Checking and repairing Schrack unit prices
+
+Open **WooCommerce → Prețuri unitare Schrack** or the matching tab in **Importator produse furnizori**. Choose **Previzualizare nouă**. This checks stored Schrack data, including products without stock, and makes no supplier requests or product edits. The preview shows the last supplier sync, quoted quantity, original quote, current and proposed unit cost and regular price. Search by SKU or filter by status. The latest preview is shared by store managers and replaced by a new scan.
+
+Use **Corectează** for one row or **Corectează toate prețurile eligibile** for all eligible rows across all pages, including filtered-out rows. Confirm the change. The tool saves progress after each batch. Keep the tab visible, or use **Continuă** when returning. An interrupted write is never resubmitted automatically. After processing, run a new preview to check the remaining exceptions.
+
+- Repair starts from `_schrack_purchase_price_raw` and uses the store's current markup, minimum margin, VAT and rounding rules. It preserves the original quote and its sync date. Only simple Schrack products with an identifiable automatic price and evidence of an unconverted quotation are eligible. Manual prices, promotional prices, incomplete or conflicting data and rows changed since preview are excluded. Review these separately before importing updated supplier data.
+- Both price sync paths recover missing `_schrack_price_unit` from the saved supplier row when possible. The package quantity (`VPE`) and product title never determine the divisor. A catalog import can restore missing metadata even when the row fingerprint is unchanged.
+- Sparse imports retain the previous quotation basis. If a new catalog row contradicts an established lot size or contains invalid pricing data, the plugin preserves the last price and sets `_schrack_price_unit_conflict`. Verify the supplier's terms. A subsequent consistent catalog row clears the hold and normal price updates resume. A missing basis on a previously normalized product also blocks reverting to an unconverted price.
+- The site-prefixed `schrack_price_review` table is created on first preview. It holds the latest findings, including costs, and is accessed through authenticated WooCommerce admin requests. Preview and repair are limited to 200 and 20 products per request respectively. No SSH or WP-CLI access is required.
+
+Run `php tests/price-unit.php` for the standalone checks. The integration test in `tests/price-review-wordpress.php` writes test data and must only be run on the disposable local site described in that file.
+
 For supplier-like product pages and technical filtering, use the default detailed XML catalog format. The importer reads the large XML response incrementally, pairs structured property/facet names with their values, promotes categorical values to global WooCommerce attributes, and stores datasheet/CAD/drawing links in a dedicated product document section. Attribute facets are recalculated when the shopper changes category, with an in-facet value search for longer lists.
 
 Frontend unit prices include the imported sales unit directly after the price (for example `301,60 lei / m.`) on product pages, product cards, search results, and cart unit-price rows.

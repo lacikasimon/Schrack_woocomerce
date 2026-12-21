@@ -1466,3 +1466,36 @@
 		text-align: center;
 	}
 }
+
+#schrack-price-review [hidden] { display: none !important; }
+#schrack-price-review .spr-controls,
+#schrack-price-review .spr-counts {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin: 16px 0;
+}
+#schrack-price-review .spr-pager { margin: 0 0 0 auto; }
+#schrack-price-review .spr-counts div {
+	padding: 6px 16px;
+	border-left: 3px solid var(--schrack-border);
+}
+#schrack-price-review dd {
+	font-size: 22px;
+	font-weight: 600;
+	margin: 6px 0 0;
+	font-variant-numeric: tabular-nums;
+}
+#schrack-price-review progress { width: 100%; }
+#schrack-price-review .spr-table { overflow-x: auto; }
+#schrack-price-review table { min-width: 860px; }
+#schrack-price-review td { max-width: 240px; vertical-align: middle; overflow-wrap: anywhere; }
+#schrack-price-review td strong { display: block; font-variant-numeric: tabular-nums; }
+#schrack-price-review [data-error],
+#schrack-price-review [data-count="failed"],
+#schrack-price-review .spr-failed { color: var(--schrack-red); }
+#schrack-price-review [data-count="pending"],
+#schrack-price-review .spr-pending { color: var(--schrack-blue); }
+#schrack-price-review [data-count="fixed"],
+#schrack-price-review .spr-fixed { color: #00733e; }
