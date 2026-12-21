@@ -215,6 +215,7 @@ class Schrack_Plugin {
 			'class-schrack-category-markup.php',
 			'class-schrack-manual-price.php',
 			'class-schrack-price-unit.php',
+			'class-schrack-price-approval.php',
 			'class-schrack-price-review.php',
 			'class-schrack-category-csv-importer.php',
 			'class-schrack-product-exporter.php',

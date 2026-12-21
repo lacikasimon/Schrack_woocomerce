@@ -783,7 +783,7 @@ class Schrack_Product_Mapper {
 			return (float) $product->get_price( 'edit' );
 		}
 
-		$price_unit = $this->product_price_unit( $product_id, $product );
+		$price_unit = $this->product_price_unit( $product_id, $raw_purchase_price, $product );
 		if ( null === $price_unit ) {
 			return (float) $product->get_price( 'edit' );
 		}
@@ -830,7 +830,7 @@ class Schrack_Product_Mapper {
 		}
 
 		$raw_purchase_price = max( 0.0, $purchase_price );
-		$price_unit         = $this->product_price_unit( $product_id );
+		$price_unit         = $this->product_price_unit( $product_id, $raw_purchase_price );
 		if ( null === $price_unit ) {
 			return (float) get_post_meta( $product_id, '_price', true );
 		}
@@ -875,8 +875,11 @@ class Schrack_Product_Mapper {
 	 * Recover the quotation basis before computing either an object or a fast
 	 * update. Never turn conflicting evidence into a default package price.
 	 */
-	private function product_price_unit( int $product_id, ?WC_Product $product = null ): ?float {
+	private function product_price_unit( int $product_id, float $raw, ?WC_Product $product = null ): ?float {
 		$basis = Schrack_Price_Unit::for_product( $product ?? $product_id );
+		if ( Schrack_Price_Approval::defer( $product_id, $basis, $raw ) ) {
+			return null;
+		}
 		if ( '' !== $basis['error'] ) {
 			$this->logger->warning( 'price', $basis['error'], null, array( 'product_id' => $product_id ) );
 			return null;
@@ -889,8 +892,7 @@ class Schrack_Product_Mapper {
 			}
 		}
 
-		// Keep the legacy single-unit default only for feeds without a basis.
-		return $basis['unit'] ?? 1.0;
+		return $basis['unit'];
 	}
 
 	/**

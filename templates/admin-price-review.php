@@ -27,10 +27,18 @@ defined( 'ABSPATH' ) || exit;
 	<section class="schrack-panel" data-results hidden>
 		<h2>Rezultatele verificării</h2>
 		<dl class="spr-counts">
-			<?php foreach ( array( 'scanned' => 'Verificate', 'pending' => 'De corectat', 'protected' => 'Protejate', 'review' => 'De verificat', 'fixed' => 'Corectate', 'changed' => 'Omise', 'failed' => 'Erori' ) as $key => $label ) : ?>
+			<?php foreach ( array( 'scanned' => 'Verificate', 'pending' => 'De corectat', 'blocked' => 'Blocate', 'approved' => 'Aprobate', 'protected' => 'Protejate', 'review' => 'De verificat', 'fixed' => 'Corectate', 'changed' => 'Omise', 'failed' => 'Erori' ) as $key => $label ) : ?>
 				<div><dt><?php echo esc_html( $label ); ?></dt><dd data-count="<?php echo esc_attr( $key ); ?>">0</dd></div>
 			<?php endforeach; ?>
 		</dl>
+		<div class="spr-approval">
+			<h3>Aprobare individuală</h3>
+			<p>Cablurile cu oferte neobișnuite, codurile incerte și produsele fără o bază de preț validă nu se actualizează automat. Corectarea în masă le omite. Verifică suma și cantitatea din oferta Schrack România. Dacă lipsește cantitatea, completeaz-o doar după confirmarea furnizorului.</p>
+			<p>Aprobarea salvează prețul calculat doar pentru oferta verificată. O ofertă modificată necesită o nouă aprobare. Pornește o previzualizare nouă pentru a vedea ofertele primite între timp.</p>
+			<button class="button" type="button" data-op="blocked">Oferte blocate</button>
+			<button class="button" type="button" data-op="approved">Oferte aprobate</button>
+			<span role="status" data-feedback></span>
+		</div>
 		<div class="spr-controls">
 			<button class="button button-primary" type="button" data-op="apply" disabled>Corectează toate prețurile eligibile</button>
 			<span class="description">Se aplică tuturor paginilor, indiferent de filtru. Pentru un singur produs, folosește butonul din rând.</span>
@@ -41,6 +49,8 @@ defined( 'ABSPATH' ) || exit;
 				<select name="status">
 					<option value="">Toate rezultatele</option>
 					<option value="pending">De corectat</option>
+					<option value="blocked">Blocate</option>
+					<option value="approved">Aprobate</option>
 					<option value="protected">Protejate</option>
 					<option value="review">De verificat</option>
 					<option value="fixed">Corectate</option>

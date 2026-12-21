@@ -76,6 +76,27 @@ $fast     = $seed( $prefix . 'FAST' );
 $promo    = $seed( $prefix . 'PROMO' );
 update_post_meta( $promo, '_sale_price', '29.99' );
 $piece    = $seed( $prefix . 'PIECE', array( '_schrack_unit' => 'buc.', '_schrack_price_unit' => 100 ), 5, '200' );
+$cable    = $seed( 'XC150512--', array(), 1, '1000000' );
+$unknown  = $seed( 'HSEKU423H1', array( '_schrack_raw_feed_data' => '[]' ) );
+$suspect  = $seed( 'HSKF423HB1', array( '_schrack_raw_feed_data' => '[]', '_schrack_price_unit' => 1 ) );
+$no_unit  = $seed( $prefix . 'NO-UNIT', array( '_schrack_raw_feed_data' => '[]' ) );
+$locked   = $seed( 'XC020304--', array( '_schrack_manual_price' => '20', '_schrack_manual_price_status' => 'active' ) );
+$on_sale  = $seed( 'XC01140103' );
+$legacy   = $seed( 'X020302--D' );
+update_post_meta( $on_sale, '_sale_price', '29.99' );
+$held = array( $cable, $unknown, $suspect, $no_unit, $locked, $on_sale );
+$prices = static function ( int $id ): array {
+	return array_intersect_key( get_post_meta( $id ), array_flip( array(
+		'_regular_price', '_price', '_sale_price', '_schrack_purchase_price', '_schrack_purchase_price_raw',
+		'_schrack_last_price_sync', '_schrack_manual_price', '_schrack_manual_price_status', '_schrack_automatic_price',
+	) ) );
+};
+foreach ( $held as $id ) {
+	$before_sync[ $id ] = $prices( $id );
+	$mapper->update_price( $id, 1000000 );
+	$mapper->update_price_fast( $id, 1200 );
+	review_check( $prices( $id ) === $before_sync[ $id ] && 1200.0 === get_post_meta( $id, Schrack_Price_Approval::PENDING, true )['raw'], 'Only a proposal may change on either sync path' );
+}
 if ( 'seed' === ( $args[0] ?? '' ) ) {
 	for ( $i = 0; $i < 45; ++$i ) {
 		$seed( $prefix . 'ITEM-' . $i );
@@ -129,6 +150,61 @@ update_post_meta( $changed, '_schrack_manual_price', '12.30' );
 $run( 'apply', array( 'confirm' => 'yes' ) );
 $finish();
 review_check( 'done' === $view['state']['phase'] && $view['counts']['changed'] >= 1 && ! $view['counts']['failed'], 'Completion and stale-row skip' );
+review_check( count( $held ) + 1 === $view['counts']['blocked'], 'Held products have a separate queue' );
+foreach ( $held as $id ) {
+	review_check( $prices( $id ) === $before_sync[ $id ], 'Bulk repair must not change a held price' );
+}
+$action = static function ( string $op, int $id, array $params = array() ) use ( &$view, $review ): array {
+	return $review->request( $params + array( 'operation' => $op, 'job' => $view['state']['id'], 'revision' => $view['state']['revision'], 'product' => $id ) );
+};
+$reject = static function ( string $op, int $id, array $params = array() ) use ( $action ): void {
+	try {
+		$action( $op, $id, $params );
+	} catch ( RuntimeException $error ) {
+		return;
+	}
+	throw new RuntimeException( 'Unsafe approval accepted for ' . $id );
+};
+$reject( 'inspect', $locked );
+$reject( 'inspect', $on_sale );
+$reject( 'inspect', $one );
+$old_offer = $action( 'inspect', $legacy )['offer'];
+review_check( '115.05' === $old_offer['new'] && '6339' === get_post_meta( $legacy, '_schrack_purchase_price', true ), 'Known cable protected before first sync' );
+$view = $action( 'approve', $legacy, array( 'ticket' => $old_offer['ticket'], 'confirm' => 'yes' ) );
+review_check( '2026-09-10 06:00:16' === get_post_meta( $legacy, '_schrack_last_price_sync', true ), 'Approving saved offer does not fabricate a new sync' );
+$mapper->upsert( array( 'sku' => 'X020302--D', 'name' => 'Updated', 'price_unit' => '100' ) );
+$mapper->update_price_fast( $legacy, 1000000 );
+review_check( 115.05 === (float) get_post_meta( $legacy, '_price', true ) && 'blocked' === $review->plan( $legacy )['status'], 'Catalogue refresh cannot remove approval requirement' );
+$mapper->update_price( $legacy, 0 );
+review_check( false === $review->plan( $legacy )['can_sign'], 'Empty quote invalidates previous offer' );
+foreach ( array( '', '0', '-1', '1e2', '1.1', '100 m', array( 1 ) ) as $bad ) {
+	$reject( 'inspect', $unknown, array( 'unit' => $bad ) );
+}
+$offer = $action( 'inspect', $unknown, array( 'unit' => '100' ) )['offer'];
+review_check( '21.78' === $offer['new'] && $prices( $unknown ) === $before_sync[ $unknown ], 'Server preview only' );
+$confirm = array( 'unit' => '100', 'ticket' => $offer['ticket'], 'confirm' => 'yes' );
+$reject( 'approve', $unknown, array( 'unit' => '1' ) + $confirm );
+$reject( 'approve', $unknown, array( 'confirm' => 'no' ) + $confirm );
+$reject( 'approve', $cable, $confirm );
+$view = $action( 'approve', $unknown, array( 'new' => '0.01', 'raw' => '0.01' ) + $confirm );
+review_check( 21.78 === (float) wc_get_product( $unknown )->get_price( 'edit' ) && 12.0 === (float) get_post_meta( $unknown, '_schrack_purchase_price', true ), 'Approval uses server quote and verified quantity' );
+review_check( 100 === (int) get_post_meta( $unknown, '_schrack_price_unit', true ) && $user === get_post_meta( $unknown, Schrack_Price_Approval::APPROVED, true )['user'], 'Quantity and approving manager persisted' );
+$reject( 'approve', $unknown, $confirm );
+$offer = $action( 'inspect', $cable, array( 'unit' => '1' ) )['offer'];
+review_check( '21.78' === $offer['new'] && 100.0 === $offer['unit'], 'Cannot override known basis' );
+$view = $action( 'approve', $cable, array( 'ticket' => $offer['ticket'], 'confirm' => 'yes', 'filter' => 'approved' ) );
+review_check( 3 === count( $view['rows'] ) && 3 === $view['counts']['approved'], 'Individual approvals after bulk completion' );
+$offer = $action( 'inspect', $suspect )['offer'];
+$mapper->update_price_fast( $suspect, 2222 );
+$reject( 'approve', $suspect, array( 'ticket' => $offer['ticket'], 'confirm' => 'yes' ) );
+review_check( $prices( $suspect ) === $before_sync[ $suspect ], 'Changed quote is not approved' );
+foreach ( array( $unknown, $cable ) as $id ) {
+	$approved_prices = $prices( $id );
+	$mapper->update_price_fast( $id, 1200 );
+	review_check( 'approved' === $review->plan( $id )['status'], 'Same quote stays approved' );
+	$mapper->update_price( $id, 1400 );
+	review_check( 'blocked' === $review->plan( $id )['status'] && $prices( $id ) === $approved_prices, 'Future offers require another approval' );
+}
 foreach ( array( $one => 115.05, $two => 86.29, $piece => 3.63 ) as $id => $price ) {
 	$lookup = $wpdb->get_var( $wpdb->prepare( "SELECT min_price FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id=%d", $id ) );
 	review_check( (float) $lookup === $price && (float) wc_get_product( $id )->get_regular_price( 'edit' ) === $price, 'WooCommerce price and lookup' );

@@ -13,6 +13,7 @@
 		minimumFractionDigits: Number(root.dataset.decimals), maximumFractionDigits: Number(root.dataset.decimals)
 	});
 	const names = {
+		blocked: 'Blocat', approved: 'Aprobat',
 		pending: 'De corectat', review: 'De verificat', protected: 'Protejat',
 		fixed: 'Corectat', changed: 'Omis', failed: 'Eroare'
 	};
@@ -23,11 +24,15 @@
 	};
 	let view, busy = false, running = false, timer, failures = 0, lastRows = '';
 	let filter = '', search = '', page = 1;
+	const quantities = new Map();
+	const feedback = get('[data-feedback]');
 	const active = () => ['scan', 'apply'].includes(view?.state.phase);
 
 	function controls() {
 		const state = view?.state;
 		const canApply = !busy && !running && state?.phase === 'ready' && view.counts.pending > 0;
+		const canInspect = !busy && !running && ['ready', 'done'].includes(state?.phase);
+		control('blocked').disabled = control('approved').disabled = busy;
 		control('preview').disabled = busy || running || !view;
 		control('status').disabled = busy || running;
 		control('apply').disabled = !canApply;
@@ -36,7 +41,10 @@
 		control('resume').disabled = busy;
 		control('prev').disabled = busy || page <= 1;
 		control('next').disabled = busy || !view || page >= view.pages;
-		body.querySelectorAll('button').forEach(button => { button.disabled = !canApply; });
+		body.querySelectorAll('button').forEach(button => {
+			button.disabled = button.dataset.op === 'inspect' ? !canInspect : !canApply;
+		});
+		body.querySelectorAll('input').forEach(field => { field.readOnly = !canInspect; });
 		form.querySelector('[type=submit]').disabled = busy;
 		if (!view) return;
 		const progress = get('progress');
@@ -77,7 +85,12 @@
 				product.append(document.createElement('br'), sync);
 			}
 			const basis = item.unit ? number.format(item.unit) + ' ' + item.measure : '—';
-			cell(tr, item.raw ? money.format(item.raw) : '—', '/ ' + basis + (item.source === 'catalog' ? ' · catalog' : ''));
+			const quote = cell(tr, item.raw ? money.format(item.raw) : '—', '/ ' + basis + (item.source === 'catalog' ? ' · catalog' : ''));
+			if (item.received) {
+				const info = document.createElement('small');
+				info.textContent = 'Ofertă primită la ' + item.received;
+				quote.append(document.createElement('br'), info);
+			}
 			cell(tr, item.cost ? number.format(item.cost) : '—', item.new_cost ? '→ ' + number.format(item.new_cost) : '');
 			cell(tr, item.old ? money.format(item.old) : '—', item.new ? '→ ' + money.format(item.new) : '');
 			const message = {
@@ -87,14 +100,28 @@
 			}[item.status] || item.reason;
 			cell(tr, names[item.status], message).className = 'spr-' + item.status;
 			const td = tr.insertCell();
-			if (item.status === 'pending') {
+			const inspect = item.status === 'blocked' && item.can_sign;
+			if (inspect && !item.unit) {
+				const label = document.createElement('label');
+				label.textContent = 'Cantitate confirmată ' + item.measure;
+				const field = document.createElement('input');
+				field.type = 'text';
+				field.inputMode = 'numeric';
+				field.className = 'spr-quantity';
+				field.maxLength = 9;
+				field.value = quantities.get(item.id) || '';
+				field.addEventListener('input', () => quantities.set(item.id, field.value));
+				label.append(field);
+				td.append(label);
+			}
+			if (item.status === 'pending' || inspect) {
 				const button = document.createElement('button');
 				button.type = 'button';
 				button.className = 'button';
-				button.textContent = 'Corectează';
-				button.dataset.op = 'one';
+				button.textContent = inspect ? 'Verifică oferta' : 'Corectează';
+				button.dataset.op = inspect ? 'inspect' : 'one';
 				button.dataset.id = item.id;
-				button.setAttribute('aria-label', 'Corectează ' + item.sku);
+				button.setAttribute('aria-label', button.textContent + ' ' + item.sku);
 				td.append(button);
 			}
 			content.append(tr);
@@ -117,7 +144,7 @@
 		}
 	}
 
-	async function send(operation, id = '') {
+	async function send(operation, id = '', extra = {}) {
 		if (busy || document.hidden) return;
 		clearTimeout(timer);
 		const focused = document.activeElement;
@@ -129,8 +156,8 @@
 		const data = new URLSearchParams({
 			action: 'schrack_price_review', nonce: root.dataset.nonce, operation,
 			job: view?.state.id || '', revision: view?.state.revision || 0,
-			confirm: ['one', 'apply'].includes(operation) ? 'yes' : '',
-			product: id, filter, search, page
+			confirm: ['one', 'apply', 'approve'].includes(operation) ? 'yes' : '',
+			product: id, filter, search, page, ...extra
 		});
 		const errorBox = get('[data-error]');
 		if (!failures) errorBox.textContent = '';
@@ -142,6 +169,11 @@
 			if (!response.ok || !result.success) {
 				throw new Error(result?.data?.message || 'Cerere refuzată. Verifică sesiunea și permisiunile.');
 			}
+			if (operation === 'inspect') return result.data.offer;
+			if (view?.state.id !== result.data.state.id) {
+				quantities.clear();
+				feedback.textContent = '';
+			}
 			if (readOnly && view && (view.state.id !== result.data.state.id || view.state.revision !== result.data.state.revision)) running = false;
 			view = result.data;
 			page = view.page;
@@ -149,11 +181,13 @@
 			failures = 0;
 			if (!active()) running = false;
 			render();
+			return true;
 		} catch (error) {
 			// A lost response might have committed. Retry only the read-only status call.
 			running = false;
 			failures = denied ? 0 : failures + 1;
 			errorBox.textContent = (error.message || 'Conexiune întreruptă.') + (denied ? '' : ' Se verifică starea. Operația nu se repetă automat.');
+			if (['inspect', 'approve'].includes(operation)) feedback.textContent = errorBox.textContent;
 		} finally {
 			busy = false;
 			controls();
@@ -175,7 +209,7 @@
 		send('status');
 	});
 
-	root.addEventListener('click', event => {
+	root.addEventListener('click', async event => {
 		const button = event.target.closest('button[data-op]');
 		if (!button || button.disabled) return;
 		const op = button.dataset.op;
@@ -186,6 +220,44 @@
 			return;
 		}
 		if (busy) return;
+		if (op === 'blocked' || op === 'approved') {
+			form.elements.status.value = op;
+			form.requestSubmit();
+			return;
+		}
+		if (op === 'inspect') {
+			const id = button.dataset.id;
+			const input = button.closest('td').querySelector('input');
+			const unit = input?.value.trim() || '';
+			if (input && !/^[1-9][0-9]{0,8}$/.test(unit)) {
+				input.setCustomValidity('Introdu cantitatea întreagă confirmată de Schrack.');
+				input.reportValidity();
+				input.setCustomValidity('');
+				return;
+			}
+			feedback.textContent = 'Se verifică oferta…';
+			const offer = await send('inspect', id, { unit });
+			if (!offer) return;
+			const details = [
+				offer.sku + ' · ' + offer.name,
+				'Ofertă: ' + number.format(offer.raw) + ' ' + root.dataset.currency + ' / ' + number.format(offer.unit) + ' ' + offer.measure,
+				'Cost unitar: ' + number.format(offer.new_cost) + ' ' + root.dataset.currency,
+				'Preț actual: ' + (offer.old ? money.format(offer.old) : '—'),
+				'Preț nou: ' + money.format(offer.new),
+				'',
+				'Ai verificat suma și cantitatea la Schrack și aprobi acest preț doar pentru oferta afișată?'
+			];
+			if (document.hidden || !window.confirm(details.join('\n'))) {
+				feedback.textContent = 'Oferta nu a fost aprobată. Prețul a rămas neschimbat.';
+				return;
+			}
+			feedback.textContent = 'Se salvează aprobarea…';
+			if (await send('approve', id, { unit, ticket: offer.ticket })) {
+				quantities.delete(offer.id);
+				feedback.textContent = offer.sku + ' · Preț aprobat și salvat: ' + money.format(offer.new) + '.';
+			}
+			return;
+		}
 		if (op === 'prev' || op === 'next') {
 			page += op === 'prev' ? -1 : 1;
 			send('status');

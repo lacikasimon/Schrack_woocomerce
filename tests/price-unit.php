@@ -2,6 +2,7 @@
 /** Run php tests/price-unit.php without WordPress, network or supplier credentials. */
 define( 'ABSPATH', __DIR__ );
 require_once __DIR__ . '/../includes/class-schrack-price-unit.php';
+require_once __DIR__ . '/../includes/class-schrack-price-approval.php';
 require_once __DIR__ . '/../includes/class-schrack-price-sync.php';
 
 function price_expect( mixed $expected, mixed $got ): void {
@@ -29,4 +30,16 @@ price_expect( null, Schrack_Price_Unit::resolve( '', array( 'PriceUnit' => 100, 
 price_expect( 63.39, Schrack_Price_Unit::cost( 6339, 100 ) );
 price_expect( 47.54, Schrack_Price_Unit::cost( 4754, 100 ) );
 price_expect( 1.2345, Schrack_Price_Unit::cost( 1234.5, 1000 ) );
+$policy = new ReflectionClass( Schrack_Price_Approval::class );
+$cables = $policy->getConstant( 'CABLES' );
+$uncertain = $policy->getConstant( 'UNCERTAIN' );
+price_expect( 13, count( $cables ) );
+price_expect( 92, count( $uncertain ) );
+price_expect( 105, count( array_unique( array_merge( $cables, $uncertain ) ) ) );
+foreach ( array( ' x020302--D ', 'XC150512--', 'HSKF423HB1', 'HSEKU423H1', 'HSKP423HP1', 'IS01121102' ) as $sku ) {
+	price_expect( true, '' !== Schrack_Price_Approval::reason( $sku ) );
+}
+foreach ( array( 'XC070247JZ', 'X070217JZF', 'XC150512-', 'TS-HSEKU423H1' ) as $sku ) {
+	price_expect( '', Schrack_Price_Approval::reason( $sku ) );
+}
 echo "Schrack price-unit checks passed.\n";

@@ -200,6 +200,16 @@ Use **Corectează** for one row or **Corectează toate prețurile eligibile** fo
 
 Run `php tests/price-unit.php` for the standalone checks. The integration test in `tests/price-review-wordpress.php` writes test data and must only be run on the disposable local site described in that file.
 
+#### Individual approval of Schrack quotes
+
+Version 0.1.167 places the 13 unusual cable codes and 92 uncertain codes (74 unresolved and 18 with only provisional evidence) from the December 2026 review under individual price control. The exact SKU lists are in `Schrack_Price_Approval`. Products without a quotation basis also require verification. A valid catalog price unit is independent of the order quantity and VPE. The plugin no longer assumes a missing unit means one.
+
+1. In **WooCommerce → Prețuri unitare Schrack**, run **Previzualizare nouă** after updating the plugin and whenever new quotes arrive. Select **Oferte blocate**. Both ordinary corrections and bulk repairs skip these products.
+2. Verify the offer and its quantity with Schrack Romania. If the quantity is missing, enter the confirmed number of sales units, such as 1 or 100. Choose **Verifică oferta** to see the server-calculated cost and selling price. Cancel to leave prices unchanged. Conflicting catalog data, mismatched codes, manual prices and promotions must be resolved separately.
+3. Confirm a single offer to apply that price. **Oferte aprobate** shows the last accepted offer per product with the manager ID and approval time. A changed offer needs a new approval. Run a fresh preview to see changes made since the last scan.
+
+Both automatic price paths still collect supplier quotes. For held products, they save a separate candidate in `_schrack_quote_pending` and leave the published price, current cost, original quote and its sync date intact. An approval saves `_schrack_quote_approved` and retains the individual approval requirement across later imports. Changes to stock are unaffected. Approval rechecks the product, quote, pricing rules, permissions and the preview before saving. It does not accept a replacement price from the browser.
+
 For supplier-like product pages and technical filtering, use the default detailed XML catalog format. The importer reads the large XML response incrementally, pairs structured property/facet names with their values, promotes categorical values to global WooCommerce attributes, and stores datasheet/CAD/drawing links in a dedicated product document section. Attribute facets are recalculated when the shopper changes category, with an in-facet value search for longer lists.
 
 Frontend unit prices include the imported sales unit directly after the price (for example `301,60 lei / m.`) on product pages, product cards, search results, and cart unit-price rows.

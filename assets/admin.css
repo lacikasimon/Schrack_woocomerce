@@ -1499,3 +1499,15 @@
 #schrack-price-review .spr-pending { color: var(--schrack-blue); }
 #schrack-price-review [data-count="fixed"],
 #schrack-price-review .spr-fixed { color: #00733e; }
+#schrack-price-review .spr-approval {
+	padding: 12px 16px;
+	border-left: 4px solid #aa5700;
+	background: #fff8eb;
+}
+#schrack-price-review .spr-approval h3 { margin-top: 0; }
+#schrack-price-review [data-feedback] { display: block; margin-top: 8px; }
+#schrack-price-review [data-count="blocked"],
+#schrack-price-review .spr-blocked { color: #924600; }
+#schrack-price-review [data-count="approved"],
+#schrack-price-review .spr-approved { color: #00733e; }
+#schrack-price-review .spr-quantity { display: block; width: 100%; max-width: 130px; margin: 4px 0 8px; }

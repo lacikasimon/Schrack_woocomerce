@@ -30,7 +30,8 @@ final class Schrack_Price_Review {
 		}
 		$basis = Schrack_Price_Unit::for_product( $id );
 		$unit  = $basis['unit'];
-		if ( 1.0 === $unit ) {
+		$hold  = Schrack_Price_Approval::hold( $id, $basis );
+		if ( 1.0 === $unit && '' === $hold ) {
 			return null;
 		}
 
@@ -59,6 +60,11 @@ final class Schrack_Price_Review {
 			'reason'   => '',
 		);
 
+		$protected = $meta( Schrack_Manual_Price::META_PRICE ) !== '' || 'active' === $meta( Schrack_Manual_Price::META_STATUS )
+			|| '' !== $meta( '_sale_price' ) || $current !== $regular || $auto !== $regular;
+		if ( '' !== $hold ) {
+			return $this->held_plan( $row, $hold, $basis['error'], $protected );
+		}
 		if ( null === $unit || $unit < 1 ) {
 			$row['reason'] = $basis['error'] ?: 'Lipsește o bază de preț verificabilă. Verifică oferta Schrack.';
 		} elseif ( ! $raw || ! $cost || ! $regular ) {
@@ -73,8 +79,7 @@ final class Schrack_Price_Review {
 
 			$row['new_cost'] = $normalized;
 			$row['new']      = $proposed;
-			if ( $meta( Schrack_Manual_Price::META_PRICE ) !== '' || 'active' === $meta( Schrack_Manual_Price::META_STATUS )
-				|| '' !== $meta( '_sale_price' ) || $current !== $regular || $auto !== $regular ) {
+			if ( $protected ) {
 				$row['status'] = 'protected';
 				$row['reason'] = 'Preț manual, promoție sau preț automat neconfirmat.';
 			} elseif ( '' === $sku || ( '' !== $item && $item !== $sku ) ) {
@@ -103,6 +108,59 @@ final class Schrack_Price_Review {
 			}
 		}
 
+		return $row;
+	}
+
+	/** Held quotes are never eligible for the ordinary single or bulk correction. */
+	private function held_plan( array $row, string $reason, string $error, bool $protected ): array {
+		$id       = $row['id'];
+		$pending  = get_post_meta( $id, Schrack_Price_Approval::PENDING, true );
+		$approved = get_post_meta( $id, Schrack_Price_Approval::APPROVED, true );
+		$row['status']    = 'blocked';
+		$row['reason']    = $reason;
+		$row['can_sign']  = false;
+		$row['saved_raw'] = $row['raw'];
+		$row['received']  = '';
+		if ( is_array( $pending ) ) {
+			$row['raw']      = Schrack_Price_Unit::positive( $pending['raw'] ?? null );
+			$row['received'] = (string) ( $pending['received'] ?? '' );
+		}
+		$offer = $pending ?: $approved;
+		if ( '' !== $error ) {
+			$row['reason'] .= ' ' . $error;
+		} elseif ( '' === $row['sku'] || ( '' !== $row['item'] && $row['sku'] !== $row['item'] ) ) {
+			$row['reason'] .= ' Verifică corespondența codului cu SKU.';
+		} elseif ( $protected || ( ! $row['old'] && ( '' !== get_post_meta( $id, '_regular_price', true ) || '' !== get_post_meta( $id, '_price', true ) ) ) ) {
+			$row['reason'] .= ' Preț manual, promoție sau preț automat neconfirmat. Prețul rămâne protejat.';
+		} elseif ( ! $row['raw'] || ( null !== $row['unit'] && $row['unit'] < 1 ) ) {
+			$row['reason'] .= ' Este necesară o ofertă validă.';
+		} elseif ( $offer && ( ! is_array( $offer ) || ( $offer['sku'] ?? '' ) !== $row['sku'] || ( $offer['measure'] ?? '' ) !== $row['measure']
+			|| ( isset( $offer['unit'] ) && (float) $offer['unit'] !== $row['unit'] ) ) ) {
+			$row['reason'] .= ' Codul sau unitatea s-a schimbat. Sincronizează din nou oferta.';
+		} elseif ( ! $pending && isset( $approved['raw'], $approved['price'], $approved['at'], $approved['user'] )
+			&& (float) $approved['raw'] === $row['raw'] && (float) $approved['price'] === $row['old']
+			&& $row['unit'] && $row['cost'] && abs( $row['cost'] - Schrack_Price_Unit::cost( $row['raw'], $row['unit'] ) ) < 0.0000001 ) {
+			$row['status'] = 'approved';
+			$row['reason'] = 'Aprobat la ' . $approved['at'] . ' de utilizatorul #' . $approved['user'] . '. O ofertă nouă necesită o nouă aprobare.';
+		} else {
+			$product = wc_get_product( $id );
+			if ( ! $product || ! $product->is_type( 'simple' ) || $product->get_sku( 'edit' ) !== $row['sku'] ) {
+				$row['reason'] .= ' Verifică tipul și codul produsului.';
+			} else {
+				$row['can_sign'] = true;
+				if ( $row['unit'] ) {
+					$row = $this->calculate_offer( $row, $row['unit'] );
+				}
+			}
+		}
+		return $row;
+	}
+
+	private function calculate_offer( array $row, float $unit ): array {
+		$row['unit']     = $unit;
+		$row['new_cost'] = Schrack_Price_Unit::cost( $row['raw'], $unit );
+		$row['new']      = Schrack_Manual_Price::format_price( $this->markup->calculate_sale_price( $row['new_cost'], $row['id'] ) );
+		$row['vat']      = $this->markup->vat_rate();
 		return $row;
 	}
 
@@ -176,6 +234,44 @@ final class Schrack_Price_Review {
 		}
 	}
 
+	private function save_plan( array $plan, array $approval = array() ): void {
+		$id      = $plan['id'];
+		$product = wc_get_product( $id );
+		$product->update_meta_data( Schrack_Price_Unit::META, $plan['unit'] );
+		$product->update_meta_data( '_schrack_purchase_price', $plan['new_cost'] );
+		$product->update_meta_data( '_schrack_vat_rate', $plan['vat'] );
+		$product->update_meta_data( Schrack_Manual_Price::META_AUTOMATIC, $plan['new'] );
+		$product->set_regular_price( $plan['new'] );
+		$product->set_price( $plan['new'] );
+		if ( $approval ) {
+			$product->update_meta_data( Schrack_Price_Approval::APPROVED, $approval );
+			$product->delete_meta_data( Schrack_Price_Approval::PENDING );
+			if ( $plan['received'] ) {
+				$product->update_meta_data( '_schrack_purchase_price_raw', $plan['raw'] );
+				$product->update_meta_data( '_schrack_last_price_sync', $plan['received'] );
+			}
+		}
+		if ( ! $product->save() ) {
+			throw new RuntimeException( 'Prețul salvat nu a putut fi verificat.' );
+		}
+		wp_cache_delete( $id, 'post_meta' );
+		foreach ( array(
+			'_regular_price' => $plan['new'], '_price' => $plan['new'],
+			Schrack_Manual_Price::META_AUTOMATIC => $plan['new'],
+			Schrack_Price_Unit::META => $plan['unit'],
+			'_schrack_purchase_price' => $plan['new_cost'],
+			'_schrack_purchase_price_raw' => $plan['raw'],
+		) as $key => $expected ) {
+			$saved = Schrack_Price_Unit::positive( get_post_meta( $id, $key, true ) );
+			if ( null === $saved || abs( $saved - (float) $expected ) > 0.0000001 ) {
+				throw new RuntimeException( 'Valoarea salvată diferă de previzualizare.' );
+			}
+		}
+		if ( $approval && ( get_post_meta( $id, Schrack_Price_Approval::APPROVED, true ) !== $approval || get_post_meta( $id, Schrack_Price_Approval::PENDING, true ) ) ) {
+			throw new RuntimeException( 'Aprobarea nu a putut fi confirmată.' );
+		}
+	}
+
 	/** Read prices and permission again inside the transaction. Never accept prices from the browser. */
 	private function repair( int $id, string $snapshot ): void {
 		global $wpdb;
@@ -189,30 +285,7 @@ final class Schrack_Price_Review {
 			if ( 'pending' === ( $plan['status'] ?? '' ) && $snapshot === wp_json_encode( $plan, JSON_THROW_ON_ERROR )
 				&& current_user_can( 'edit_post', $id ) && 'product' === get_post_type( $id )
 				&& ! in_array( get_post_status( $id ), array( 'trash', 'auto-draft' ), true ) ) {
-				$product = wc_get_product( $id );
-				$product->update_meta_data( Schrack_Price_Unit::META, $plan['unit'] );
-				$product->update_meta_data( '_schrack_purchase_price', $plan['new_cost'] );
-				$product->update_meta_data( '_schrack_vat_rate', $plan['vat'] );
-				$product->update_meta_data( Schrack_Manual_Price::META_AUTOMATIC, $plan['new'] );
-				$product->set_regular_price( $plan['new'] );
-				$product->set_price( $plan['new'] );
-				// Preserve the raw quote and its actual supplier sync timestamp.
-				if ( ! $product->save() ) {
-					throw new RuntimeException( 'Prețul salvat nu a putut fi verificat.' );
-				}
-				wp_cache_delete( $id, 'post_meta' );
-				foreach ( array(
-					'_regular_price' => $plan['new'], '_price' => $plan['new'],
-					Schrack_Manual_Price::META_AUTOMATIC => $plan['new'],
-					Schrack_Price_Unit::META => $plan['unit'],
-					'_schrack_purchase_price' => $plan['new_cost'],
-					'_schrack_purchase_price_raw' => $plan['raw'],
-				) as $key => $expected ) {
-					$saved = Schrack_Price_Unit::positive( get_post_meta( $id, $key, true ) );
-					if ( null === $saved || abs( $saved - (float) $expected ) > 0.0000001 ) {
-						throw new RuntimeException( 'Valoarea salvată diferă de previzualizare.' );
-					}
-				}
+				$this->save_plan( $plan );
 				$status = 'fixed';
 			}
 			$this->check( $wpdb->update( $this->table, array( 'status' => $status ), array( 'product_id' => $id ) ) );
@@ -225,11 +298,15 @@ final class Schrack_Price_Review {
 		}
 	}
 
-	private function apply( array &$state, int $only ): void {
-		global $wpdb;
+	private function check_imports(): void {
 		if ( Schrack_Attribute_Merge_Job::blocks_imports() || in_array( get_option( Schrack_Product_Importer::STATUS_OPTION, array() )['state'] ?? '', array( 'queued', 'running', 'finalizing' ), true ) ) {
 			throw new RuntimeException( 'Așteaptă finalizarea importului sau a unificării atributelor.' );
 		}
+	}
+
+	private function apply( array &$state, int $only ): void {
+		global $wpdb;
+		$this->check_imports();
 		$filter = $only ? $wpdb->prepare( 'AND product_id=%d', $only ) : '';
 		$batch  = $wpdb->get_results( $wpdb->prepare(
 			"SELECT product_id,details FROM {$this->table} WHERE status='pending' {$filter} ORDER BY product_id LIMIT %d", self::APPLY_LIMIT
@@ -250,9 +327,74 @@ final class Schrack_Price_Review {
 		$state['phase'] = $remaining ? ( $only ? 'ready' : 'apply' ) : 'done';
 	}
 
+	/** Show the exact effective price before allowing a manager to approve it. */
+	private function inspect_offer( int $id, array $input ): array {
+		global $wpdb;
+		if ( ! $id || ! current_user_can( 'edit_post', $id ) || 'product' !== get_post_type( $id )
+			|| in_array( get_post_status( $id ), array( 'trash', 'auto-draft' ), true ) ) {
+			throw new RuntimeException( 'Nu poți aproba acest produs.' );
+		}
+		$snapshot = $wpdb->get_var( $wpdb->prepare( "SELECT details FROM {$this->table} WHERE product_id=%d AND status='blocked'", $id ) );
+		$plan     = $this->plan( $id );
+		if ( ! $snapshot || empty( $plan['can_sign'] ) || $snapshot !== wp_json_encode( $plan, JSON_THROW_ON_ERROR ) ) {
+			throw new RuntimeException( 'Oferta nu mai poate fi aprobată. Verifică produsul și reia previzualizarea.' );
+		}
+		if ( null === $plan['unit'] ) {
+			$unit = $input['unit'] ?? '';
+			if ( ! is_string( $unit ) || ! preg_match( '/^[1-9][0-9]{0,8}$/D', $unit ) ) {
+				throw new RuntimeException( 'Introdu cantitatea întreagă confirmată de Schrack.' );
+			}
+			$plan = $this->calculate_offer( $plan, (float) $unit );
+		}
+		if ( ! Schrack_Price_Unit::positive( $plan['new'] ) || ! is_finite( $plan['new_cost'] ) ) {
+			throw new RuntimeException( 'Prețul calculat nu este valid.' );
+		}
+		$plan['ticket'] = wp_create_nonce( self::ACTION . $input['job'] . wp_json_encode( $plan, JSON_THROW_ON_ERROR ) );
+		return $plan;
+	}
+
+	private function approve( int $id, array $input ): void {
+		global $wpdb;
+		$this->check_imports();
+		$this->check( $wpdb->query( 'START TRANSACTION' ) );
+		try {
+			$this->check( $wpdb->query( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id=%d FOR UPDATE", $id ) ) );
+			clean_post_cache( $id );
+			wp_cache_delete( $id, 'post_meta' );
+			$plan = $this->inspect_offer( $id, $input );
+			if ( ! is_string( $input['ticket'] ?? null ) || ! hash_equals( $plan['ticket'], $input['ticket'] ) ) {
+				throw new RuntimeException( 'Verifică oferta și confirmă prețul calculat înainte de aprobare.' );
+			}
+			$approval = array(
+				'sku'     => $plan['sku'],
+				'raw'     => $plan['raw'],
+				'unit'    => $plan['unit'],
+				'measure' => $plan['measure'],
+				'price'   => $plan['new'],
+				'user'    => get_current_user_id(),
+				'at'      => current_time( 'mysql' ),
+			);
+			$this->save_plan( $plan, $approval );
+			$saved = $this->plan( $id );
+			if ( 'approved' !== ( $saved['status'] ?? '' ) ) {
+				throw new RuntimeException( 'Prețul aprobat nu a putut fi confirmat.' );
+			}
+			$this->check( $wpdb->update( $this->table, array(
+				'status'  => 'approved',
+				'details' => wp_json_encode( $saved, JSON_THROW_ON_ERROR ),
+			), array( 'product_id' => $id ) ) );
+			$this->check( $wpdb->query( 'COMMIT' ) );
+		} catch ( Throwable $error ) {
+			$wpdb->query( 'ROLLBACK' );
+			clean_post_cache( $id );
+			wc_delete_product_transients( $id );
+			throw $error;
+		}
+	}
+
 	private function view( array $state, string $search, string $filter, int $page ): array {
 		global $wpdb;
-		$counts = array_fill_keys( array( 'pending', 'protected', 'review', 'fixed', 'changed', 'failed' ), 0 );
+		$counts = array_fill_keys( array( 'pending', 'blocked', 'approved', 'protected', 'review', 'fixed', 'changed', 'failed' ), 0 );
 		$rows   = array();
 		$pages  = 1;
 		if ( ! empty( $state['id'] ) ) {
@@ -308,6 +450,15 @@ final class Schrack_Price_Review {
 					$this->scan( $state );
 				} elseif ( 'step' === $op && 'apply' === $state['phase'] ) {
 					$this->apply( $state, 0 );
+				} elseif ( in_array( $op, array( 'inspect', 'approve' ), true ) && in_array( $state['phase'], array( 'ready', 'done' ), true ) ) {
+					$id = absint( $input['product'] ?? 0 );
+					if ( 'inspect' === $op ) {
+						return array( 'offer' => $this->inspect_offer( $id, $input ) );
+					}
+					if ( ! $id || 'yes' !== ( $input['confirm'] ?? '' ) ) {
+						throw new RuntimeException( 'Confirmă individual oferta selectată.' );
+					}
+					$this->approve( $id, $input );
 				} elseif ( in_array( $op, array( 'one', 'apply' ), true ) && 'ready' === $state['phase'] && 'yes' === ( $input['confirm'] ?? '' ) ) {
 					$only = 'one' === $op ? absint( $input['product'] ?? 0 ) : 0;
 					if ( 'one' === $op && ! $only ) {
