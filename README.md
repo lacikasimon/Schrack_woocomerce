@@ -17,6 +17,18 @@ This plugin handles only:
 
 It must not be used for supplier order submission. Order related SOAP methods, including `InsertUpdateOrder`, are intentionally not implemented and are blocked by the SOAP client wrapper.
 
+## Store policies and NETOPIA checkout
+
+The Romanian shop uses the existing public WordPress pages `terms-conditions`, `privacy`, `refund-and-returns-policy` and `contact-2`. The plugin renders their storefront content from `templates/store-info.php` without changing the saved Elementor documents. The old `terms-and-conditions` URL redirects to the shop terms. Keep the four pages published. The classic WooCommerce checkout and registration use the same policy links. Removing the plugin restores the previous page content and WooCommerce settings.
+
+Use **WooCommerce → Date magazin și politici** to check the public address, notification mailbox, delivery estimate, cost description and battery installation scope. These texts do not change shipping zones, rates or payment configuration. Verify actual options in **WooCommerce → Settings → Shipping** before applying for payment processing. After a Git update, purge any stale HTML or CDN cache and check the footer, checkout and policy pages as a guest.
+
+The public withdrawal link works without an account. Customers confirm their declaration using the order number and billing email. An authenticated customer can also select quantities in the order view. The order stores the declaration and UTC submission time. The customer receives a copy with the local date, time and offset. Check **WooCommerce → Retururi** and the order details. If mail submission failed, use **Retrimite confirmarea** in the order. Acceptance by the mail transport does not prove delivery.
+
+Staff verify the actual last delivery date for goods or contract date for services and any exceptions. The optional `schrack_wc_return_reference_timestamp` filter accepts a verified Unix timestamp for the order. Without a verified date, no expiry date is inferred from the order creation or completion time. The form records declarations for review even if an estimated deadline has passed. It does not issue refunds or change order status.
+
+For integration tests use a disposable WordPress site at `http://127.0.0.1:18761` with pretty permalinks, local environment, WP-Cron disabled, external HTTP blocked and supplier sync off. Run `wp eval-file wp-content/plugins/schrack-woocommerce-sync/tests/store-policies-wordpress.php` only in this environment. It creates test records and intercepts mail.
+
 ## Requirements
 
 - PHP 8.1+
@@ -223,7 +235,7 @@ The product page identifies mandatory services and their current customer prices
 
 Required-service checks: `php tests/product-services.php` and `php tests/required-services-cart.php`. The latter can also exercise the official WooCommerce cart lifecycle without a database: `php tests/required-services-cart.php /path/to/woocommerce/includes/class-wc-cart.php` (use a complete local WooCommerce source checkout; product/session/totals doubles remain isolated).
 
-The customer/B2B account portal can be placed with the Elementor widget or with `[schrack_account_page]`. It renders a custom login form plus direct B2C and B2B registration choices for guests, and a WooCommerce account dashboard for logged-in users, including in-page orders, billing-address editing, account-detail editing, and B2B status from `_schrack_account_type` and `_schrack_b2b_status`. Order details include a product-level return request form during the 14-day return window; guests can submit an order-number/email verified request from the account portal or a standalone `[schrack_return_form]` page. Return requests are visible on the dedicated `WooCommerce > Retururi` admin screen, in WooCommerce order lists, order details, and order notes. Store admins can edit the B2B fields from the WordPress user profile screen.
+The customer/B2B account portal can be placed with the Elementor widget or with `[schrack_account_page]`. It renders a custom login form plus direct B2C and B2B registration choices for guests, and a WooCommerce account dashboard for logged-in users, including in-page orders, billing-address editing, account-detail editing, and B2B status from `_schrack_account_type` and `_schrack_b2b_status`. Order details include a product-level withdrawal form and a record of the latest declaration. Guests can submit an order-number/email verified request from the account portal or a standalone `[schrack_return_form]` page. Return requests are visible on the dedicated `WooCommerce > Retururi` admin screen, in WooCommerce order lists, order details, and order notes. Store admins can edit the B2B fields from the WordPress user profile screen.
 
 ## Cron and Background Jobs
 

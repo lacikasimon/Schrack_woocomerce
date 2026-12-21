@@ -148,6 +148,7 @@ class Schrack_Plugin {
 		$this->newsletter = new Schrack_Newsletter();
 		$this->newsletter->init();
 		( new Schrack_Checkout_Identity() )->init();
+		( new Schrack_Store_Policies() )->init();
 		$this->return_manager = new Schrack_Return_Manager();
 		$this->return_manager->init();
 		$this->elementor = new Schrack_Elementor();
@@ -233,6 +234,7 @@ class Schrack_Plugin {
 			'class-schrack-product-services.php',
 			'class-schrack-required-services-cart.php',
 			'class-schrack-registration-renderer.php',
+			'class-schrack-store-policies.php',
 			'class-schrack-return-manager.php',
 			'class-schrack-account-renderer.php',
 			'class-schrack-cart-checkout-renderer.php',

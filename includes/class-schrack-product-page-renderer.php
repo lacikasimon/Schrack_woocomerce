@@ -354,7 +354,7 @@ class Schrack_Product_Page_Renderer {
 		return sprintf(
 			'<div class="schrack-product-page__price"><span class="schrack-product-page__price-value">%1$s</span><br class="schrack-product-page__price-break"><small class="schrack-product-page__price-tax-label">%2$s</small></div>',
 			wp_kses_post( $price_html ),
-			esc_html__( 'Pret cu TVA', 'schrack-woocommerce-sync' )
+			esc_html( 'incl' === get_option( 'woocommerce_tax_display_shop' ) ? 'Preț cu TVA' : 'Preț fără TVA' )
 		);
 	}
 
@@ -376,13 +376,24 @@ class Schrack_Product_Page_Renderer {
 	 */
 	private function short_description( WC_Product $product ): string {
 		$description = $product->get_short_description();
-
-		if ( '' === trim( wp_strip_all_tags( $description ) ) ) {
-			$description = wp_trim_words( wp_strip_all_tags( $product->get_description() ), 36 );
-		}
-
-		if ( '' === trim( wp_strip_all_tags( $description ) ) ) {
-			return '';
+		$title = trim( wp_strip_all_tags( $product->get_name() ) );
+		$plain = trim( wp_strip_all_tags( $description ) );
+		if ( '' === $plain || $title === $plain ) {
+			$plain = trim( wp_strip_all_tags( $product->get_description() ) );
+			if ( '' !== $plain && $title !== $plain ) {
+				$description = wp_trim_words( $plain, 36 );
+			} else {
+				// Summarise real visible specifications instead of repeating an imported title.
+				$summary = array();
+				foreach ( $this->product_attribute_items( $product ) as $item ) {
+					if ( in_array( strtolower( $item['label'] ), array( 'alweight', 'cuweight', 'vpe' ), true ) ) { continue; }
+					$summary[] = $item['label'] . ' ' . $item['value'];
+					if ( count( $summary ) >= 4 ) { break; }
+				}
+				if ( $product->get_sku() ) { $summary[] = 'Cod produs ' . $product->get_sku(); }
+				if ( ! $summary ) { return ''; }
+				$description = esc_html( implode( ' · ', $summary ) );
+			}
 		}
 
 		return '<div class="schrack-product-page__excerpt">' . wp_kses_post( wpautop( $description ) ) . '</div>';

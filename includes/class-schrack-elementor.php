@@ -67,6 +67,7 @@ class Schrack_Elementor {
 		add_filter( 'schrack_wc_sync_render_category_explorer', array( $this, 'category_explorer_visible' ) );
 		add_filter( 'woocommerce_get_loop_display_mode', array( $this, 'category_archive_display_mode' ), 20 );
 		add_filter( 'woocommerce_add_to_cart_fragments', array( $this, 'cart_fragments' ) );
+		add_filter( 'woocommerce_update_order_review_fragments', array( $this, 'cart_fragments' ) );
 		add_shortcode( 'schrack_account_page', array( $this, 'account_shortcode' ) );
 	}
 

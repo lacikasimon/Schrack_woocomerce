@@ -251,8 +251,8 @@ class Schrack_Header_Renderer {
 			$settings['site_url'] = home_url( '/' );
 		}
 
-		if ( '' === $settings['offer_url'] ) {
-			$settings['offer_url'] = home_url( '/contact/' );
+		if ( '' === $settings['offer_url'] || untrailingslashit( $settings['offer_url'] ) === home_url( '/contact' ) ) {
+			$settings['offer_url'] = Schrack_Store_Policies::url( 'contact' );
 		}
 
 		return $settings;
@@ -521,7 +521,7 @@ class Schrack_Header_Renderer {
 			),
 			array(
 				'label'    => __( 'Contact', 'schrack-woocommerce-sync' ),
-				'href'     => home_url( '/contact/' ),
+				'href'     => Schrack_Store_Policies::url( 'contact' ),
 				'children' => array(),
 			),
 		);
@@ -1346,7 +1346,7 @@ class Schrack_Header_Renderer {
 		$woocommerce = function_exists( 'WC' ) ? WC() : null;
 
 		if ( is_object( $woocommerce ) && isset( $woocommerce->cart ) && $woocommerce->cart ) {
-			return (string) $woocommerce->cart->get_cart_total();
+			return (string) $woocommerce->cart->get_total();
 		}
 
 		return '';

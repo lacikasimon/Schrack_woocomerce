@@ -25,6 +25,9 @@ class Schrack_Return_Manager {
 	public function init(): void {
 		add_action( 'admin_post_' . self::ACTION, array( $this, 'handle_submission' ) );
 		add_action( 'admin_post_nopriv_' . self::ACTION, array( $this, 'handle_submission' ) );
+		add_action( 'wp_ajax_' . self::ACTION, array( $this, 'handle_submission' ) );
+		add_action( 'wp_ajax_nopriv_' . self::ACTION, array( $this, 'handle_submission' ) );
+		add_action( 'wp_ajax_schrack_resend_receipt', array( $this, 'resend_receipt' ) );
 		add_shortcode( 'schrack_return_form', array( $this, 'return_shortcode' ) );
 		add_action( 'admin_menu', array( $this, 'register_admin_menu' ), 20 );
 
@@ -284,13 +287,13 @@ class Schrack_Return_Manager {
 			<?php echo $this->render_notice(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 			<div class="schrack-account__panel-head">
 				<div>
-					<span class="schrack-account__tag"><?php esc_html_e( 'Retur in 14 zile', 'schrack-woocommerce-sync' ); ?></span>
-					<h3><?php esc_html_e( 'Retur pentru comanda fara cont', 'schrack-woocommerce-sync' ); ?></h3>
-					<p><?php esc_html_e( 'Completeaza numarul comenzii si emailul folosit la cumparare. Produsele pot fi returnate in maximum 14 zile de la finalizarea comenzii.', 'schrack-woocommerce-sync' ); ?></p>
+					<span class="schrack-account__tag"><?php esc_html_e( 'Retragere din contract', 'schrack-woocommerce-sync' ); ?></span>
+					<h3><?php esc_html_e( 'Retrageți-vă din contract aici', 'schrack-woocommerce-sync' ); ?></h3>
+					<p><?php esc_html_e( 'Nu aveți nevoie de cont sau de un motiv. Introduceți numărul comenzii și adresa de e-mail folosită la cumpărare. Veți primi confirmarea la această adresă.', 'schrack-woocommerce-sync' ); ?></p>
 				</div>
 			</div>
 
-			<form class="schrack-account__return-form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<form class="schrack-account__return-form" data-schrack-store-form="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
 				<input type="hidden" name="return_mode" value="guest">
 				<input type="hidden" name="redirect_to" value="<?php echo esc_url( $redirect ); ?>">
@@ -298,20 +301,20 @@ class Schrack_Return_Manager {
 				<?php wp_nonce_field( self::NONCE_ACTION, 'schrack_return_nonce' ); ?>
 
 				<div class="schrack-account__register-grid">
-					<?php echo $this->input_field( 'order_number', __( 'Numar comanda', 'schrack-woocommerce-sync' ), 'text', true, 'off', '#' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					<?php echo $this->input_field( 'billing_email', __( 'Emailul comenzii', 'schrack-woocommerce-sync' ), 'email', true, 'email' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					<?php echo $this->input_field( 'phone', __( 'Telefon', 'schrack-woocommerce-sync' ), 'tel', false, 'tel' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					<?php echo $this->reason_field(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					<?php echo $this->textarea_field( 'products_description', __( 'Produse si cantitati returnate', 'schrack-woocommerce-sync' ), true, __( 'Exemplu: 2 x produs ABC, SKU 123', 'schrack-woocommerce-sync' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-					<?php echo $this->textarea_field( 'return_message', __( 'Detalii suplimentare', 'schrack-woocommerce-sync' ), false, __( 'Descrie pe scurt motivul sau starea produsului.', 'schrack-woocommerce-sync' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<?php echo $this->input_field( 'declarant', 'Nume și prenume', 'text', true, 'name' ); ?>
+					<?php echo $this->input_field( 'order_number', 'Numărul comenzii', 'text', true, 'off', '#' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<?php echo $this->input_field( 'billing_email', 'E-mailul comenzii pentru confirmare', 'email', true, 'email' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<?php echo $this->input_field( 'phone', __( 'Telefon (opțional)', 'schrack-woocommerce-sync' ), 'tel', false, 'tel' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
+					<?php echo $this->textarea_field( 'products_description', 'Produse și cantități, doar pentru retragere parțială', false, 'Lăsați gol pentru întreaga comandă' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 				</div>
-
-				<label class="schrack-account__terms">
-					<input type="checkbox" name="return_terms" value="yes" required>
-					<span><?php esc_html_e( 'Confirm ca datele sunt corecte si ca produsele indicate apartin comenzii.', 'schrack-woocommerce-sync' ); ?></span>
-				</label>
-
-				<button class="schrack-account__button" type="submit"><?php esc_html_e( 'Trimite cererea de retur', 'schrack-woocommerce-sync' ); ?></button>
+				<details>
+					<summary>Motiv și detalii suplimentare (opțional)</summary>
+					<div class="schrack-account__register-grid">
+						<?php echo $this->reason_field(); ?>
+						<?php echo $this->textarea_field( 'return_message', 'Detalii suplimentare', false, '' ); ?>
+					</div>
+				</details>
+				<?php $this->confirmation(); ?>
 			</form>
 		</div>
 		<?php
@@ -334,7 +337,7 @@ class Schrack_Return_Manager {
 			<div class="schrack-account__return-head">
 				<div>
 					<span class="schrack-account__tag"><?php esc_html_e( 'Retur produse', 'schrack-woocommerce-sync' ); ?></span>
-					<h4><?php esc_html_e( 'Solicita returul produselor', 'schrack-woocommerce-sync' ); ?></h4>
+					<h4><?php esc_html_e( 'Retrageți-vă din contract aici', 'schrack-woocommerce-sync' ); ?></h4>
 				</div>
 				<?php if ( '' !== $eligibility['deadline'] ) : ?>
 					<span class="schrack-account__return-deadline">
@@ -342,7 +345,7 @@ class Schrack_Return_Manager {
 						echo esc_html(
 							sprintf(
 								/* translators: %s: return deadline. */
-								__( 'Termen: %s', 'schrack-woocommerce-sync' ),
+								__( 'Termen orientativ: %s', 'schrack-woocommerce-sync' ),
 								$eligibility['deadline']
 							)
 						);
@@ -353,25 +356,16 @@ class Schrack_Return_Manager {
 
 			<?php if ( is_array( $request ) ) : ?>
 				<?php echo $this->render_request_status( $request ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-			<?php elseif ( ! $eligibility['eligible'] ) : ?>
+			<?php endif; ?>
+			<?php if ( ! $eligibility['eligible'] ) : ?>
 				<div class="schrack-account__return-message is-unavailable">
 					<strong><?php esc_html_e( 'Retur indisponibil', 'schrack-woocommerce-sync' ); ?></strong>
 					<p><?php echo esc_html( $eligibility['message'] ); ?></p>
 				</div>
 			<?php else : ?>
-				<p class="schrack-account__return-intro">
-					<?php
-					echo esc_html(
-						sprintf(
-							/* translators: %d: remaining days. */
-							_n( 'Mai ai %d zi pentru trimiterea cererii.', 'Mai ai %d zile pentru trimiterea cererii.', $eligibility['days_remaining'], 'schrack-woocommerce-sync' ),
-							$eligibility['days_remaining']
-						)
-					);
-					?>
-				</p>
+				<p class="schrack-account__return-intro">Indicați cantitățile pentru care vă retrageți sau folosiți formularul din subsol pentru întreaga comandă. Nu este necesară justificarea.</p>
 
-				<form class="schrack-account__return-form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<form class="schrack-account__return-form" data-schrack-store-form="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 					<input type="hidden" name="action" value="<?php echo esc_attr( self::ACTION ); ?>">
 					<input type="hidden" name="return_mode" value="account">
 					<input type="hidden" name="order_id" value="<?php echo esc_attr( (string) $order->get_id() ); ?>">
@@ -379,6 +373,10 @@ class Schrack_Return_Manager {
 					<input class="schrack-account__website" type="text" name="website" value="" tabindex="-1" autocomplete="off" aria-hidden="true">
 					<?php wp_nonce_field( self::NONCE_ACTION, 'schrack_return_nonce' ); ?>
 
+					<div class="schrack-account__register-grid">
+						<?php echo $this->input_field( 'declarant', 'Nume și prenume', 'text', true, 'name', '', trim( $order->get_billing_first_name() . ' ' . $order->get_billing_last_name() ) ); ?>
+						<p>Comanda #<?php echo esc_html( $order->get_order_number() ); ?><br>Confirmare prin e-mail la <?php echo esc_html( $order->get_billing_email() ); ?></p>
+					</div>
 					<div class="schrack-account__return-items">
 						<div class="schrack-account__return-items-head">
 							<span><?php esc_html_e( 'Produs', 'schrack-woocommerce-sync' ); ?></span>
@@ -406,18 +404,27 @@ class Schrack_Return_Manager {
 						<?php echo $this->textarea_field( 'return_message', __( 'Detalii suplimentare', 'schrack-woocommerce-sync' ), false, __( 'Descrie pe scurt motivul sau starea produsului.', 'schrack-woocommerce-sync' ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
 					</div>
 
-					<label class="schrack-account__terms">
-						<input type="checkbox" name="return_terms" value="yes" required>
-						<span><?php esc_html_e( 'Confirm produsele si cantitatile selectate pentru retur.', 'schrack-woocommerce-sync' ); ?></span>
-					</label>
-
-					<button class="schrack-account__button" type="submit"><?php esc_html_e( 'Trimite cererea de retur', 'schrack-woocommerce-sync' ); ?></button>
+					<?php $this->confirmation(); ?>
 				</form>
 			<?php endif; ?>
 		</section>
 		<?php
 
 		return (string) ob_get_clean();
+	}
+
+	private function confirmation(): void {
+		wp_enqueue_script( 'schrack-store-forms', SCHRACK_WC_SYNC_URL . 'assets/store-forms.js', array(), SCHRACK_WC_SYNC_VERSION, true );
+		?>
+		<p class="schrack-account__return-intro">Termenul obișnuit este de 14 zile de la primirea bunului sau a ultimului colet pentru livrări separate. Pentru servicii curge de la încheierea contractului. <?php echo Schrack_Store_Policies::link( 'privacy' ); ?></p>
+		<label class="schrack-account__terms">
+			<input type="checkbox" name="return_terms" value="yes" required>
+			<span>Declar că mă retrag din contractul indicat, pentru întreaga comandă sau pentru articolele precizate mai sus.</span>
+		</label>
+		<button class="schrack-account__button" type="submit">Confirmați retragerea</button>
+		<div data-store-result role="status" aria-live="polite"></div>
+		<p class="schrack-account__return-intro">Dacă întâmpinați dificultăți, trimiteți declarația la <?php echo esc_html( Schrack_Store_Policies::details()['email'] ); ?>.</p>
+		<?php
 	}
 
 	/**
@@ -428,7 +435,7 @@ class Schrack_Return_Manager {
 		$nonce    = $this->posted_text( 'schrack_return_nonce' );
 
 		if ( ! wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
-			$this->redirect_with_notice( $redirect, 'error', __( 'Sesiunea formularului a expirat. Te rugam sa incerci din nou.', 'schrack-woocommerce-sync' ) );
+			$this->redirect_with_notice( $redirect, 'error', __( 'Sesiunea a expirat. Redeschideți formularul sau trimiteți declarația prin e-mail.', 'schrack-woocommerce-sync' ) );
 		}
 
 		if ( '' !== $this->posted_text( 'website' ) ) {
@@ -448,7 +455,11 @@ class Schrack_Return_Manager {
 		$reason  = $this->posted_text( 'return_reason' );
 		$reasons = $this->return_reasons();
 
-		if ( ! isset( $reasons[ $reason ] ) ) {
+		$declarant = $this->posted_text( 'declarant' );
+		if ( '' === $declarant || strlen( $declarant ) > 500 ) {
+			$this->redirect_with_notice( $redirect, 'error', 'Completați numele și prenumele.' );
+		}
+		if ( '' !== $reason && ! isset( $reasons[ $reason ] ) ) {
 			$this->redirect_with_notice( $redirect, 'error', __( 'Selecteaza motivul returului.', 'schrack-woocommerce-sync' ) );
 		}
 
@@ -471,7 +482,7 @@ class Schrack_Return_Manager {
 			$items = $this->validated_account_items( $order );
 
 			if ( empty( $items ) ) {
-				$this->redirect_with_notice( $redirect, 'error', __( 'Alege cel putin un produs si o cantitate pentru retur.', 'schrack-woocommerce-sync' ) );
+				$this->redirect_with_notice( $redirect, 'error', 'Verificați cantitățile selectate.' );
 			}
 
 			$email = sanitize_email( $order->get_billing_email() );
@@ -488,13 +499,17 @@ class Schrack_Return_Manager {
 				$this->redirect_with_notice( $redirect, 'error', __( 'Nu am putut valida comanda si adresa de email. Verifica datele introduse.', 'schrack-woocommerce-sync' ) );
 			}
 
+			$email = sanitize_email( $order->get_billing_email() );
 			$guest_description = $this->posted_textarea( 'products_description' );
 
 			if ( '' === $guest_description ) {
-				$this->redirect_with_notice( $redirect, 'error', __( 'Completeaza produsele si cantitatile pe care vrei sa le returnezi.', 'schrack-woocommerce-sync' ) );
+				$guest_description = 'Întreaga comandă';
 			}
 		}
 
+		if ( ! is_email( $email ) ) {
+			$this->redirect_with_notice( $redirect, 'error', 'Adresa de e-mail nu este validă. Contactați magazinul.' );
+		}
 		$eligibility = $this->get_eligibility( $order );
 
 		if ( ! $eligibility['eligible'] ) {
@@ -510,23 +525,17 @@ class Schrack_Return_Manager {
 			'email'              => $email,
 			'phone'              => $this->posted_text( 'phone' ),
 			'reason'             => $reason,
-			'reason_label'       => $reasons[ $reason ],
+			'reason_label'       => $reasons[ $reason ] ?? 'Fără motiv declarat',
+			'declarant'          => $declarant,
+			'order_number'       => $order->get_order_number(),
 			'message'            => $this->posted_textarea( 'return_message' ),
 			'items'              => $items,
 			'guest_description'  => $guest_description,
 			'return_deadline'    => $eligibility['deadline'],
 		);
 
-		$requests   = $this->requests( $order );
-		$requests[] = $request;
-
-		$order->update_meta_data( self::META_KEY, $requests );
-		$order->save();
-		$order->add_order_note( $this->order_note( $request ) );
-
-		$this->send_notifications( $order, $request );
-
-		$this->redirect_with_notice( $redirect, 'success', __( 'Cererea de retur a fost inregistrata. Te vom contacta cu pasii urmatori.', 'schrack-woocommerce-sync' ) );
+		$result = $this->store_declaration( $order, $request );
+		$this->redirect_with_notice( $redirect, $result[0], $result[1] );
 	}
 
 	/**
@@ -535,55 +544,20 @@ class Schrack_Return_Manager {
 	 * @return array{eligible:bool,message:string,deadline:string,days_remaining:int}
 	 */
 	public function get_eligibility( WC_Order $order ): array {
-		$window_days = max( 1, (int) apply_filters( 'schrack_wc_return_window_days', self::RETURN_WINDOW_DAYS, $order ) );
-		$date        = $order->get_date_completed();
-
-		if ( ! $date instanceof WC_DateTime ) {
-			$date = $order->get_date_created();
-		}
-
-		$reference_timestamp = $date instanceof WC_DateTime ? $date->getTimestamp() : 0;
-		$reference_timestamp = (int) apply_filters( 'schrack_wc_return_reference_timestamp', $reference_timestamp, $order );
-		$deadline_timestamp  = $reference_timestamp > 0 ? $reference_timestamp + ( $window_days * DAY_IN_SECONDS ) : 0;
-		$deadline            = $deadline_timestamp > 0 ? wp_date( get_option( 'date_format' ), $deadline_timestamp ) : '';
-		$days_remaining      = $deadline_timestamp > 0 ? max( 0, (int) ceil( ( $deadline_timestamp - time() ) / DAY_IN_SECONDS ) ) : 0;
-		$existing_request    = $this->latest_request( $order );
-
-		if ( is_array( $existing_request ) ) {
-			return array(
-				'eligible'       => false,
-				'message'        => __( 'Pentru aceasta comanda exista deja o cerere de retur.', 'schrack-woocommerce-sync' ),
-				'deadline'       => $deadline,
-				'days_remaining' => $days_remaining,
-			);
-		}
-
-		$allowed_statuses = (array) apply_filters( 'schrack_wc_return_eligible_statuses', array( 'processing', 'completed' ), $order );
-		$allowed_statuses = array_map( 'sanitize_key', $allowed_statuses );
-
-		if ( ! in_array( $order->get_status(), $allowed_statuses, true ) ) {
-			return array(
-				'eligible'       => false,
-				'message'        => __( 'Returul poate fi solicitat pentru o comanda procesata sau finalizata.', 'schrack-woocommerce-sync' ),
-				'deadline'       => $deadline,
-				'days_remaining' => $days_remaining,
-			);
-		}
-
-		if ( 0 === $deadline_timestamp || time() > $deadline_timestamp ) {
-			return array(
-				'eligible'       => false,
-				'message'        => __( 'Perioada de 14 zile pentru returul acestei comenzi a expirat.', 'schrack-woocommerce-sync' ),
-				'deadline'       => $deadline,
-				'days_remaining' => 0,
-			);
-		}
-
+		// Woo order creation/completion are not proof of receipt. Only an authoritative
+		// delivery/contract integration can provide the applicable reference instant.
+		$reference = (int) apply_filters( 'schrack_wc_return_reference_timestamp', 0, $order );
+		$days = max( self::RETURN_WINDOW_DAYS, (int) apply_filters( 'schrack_wc_return_window_days', self::RETURN_WINDOW_DAYS, $order ) );
+		$deadline = $reference > 0 ? ( new DateTimeImmutable( '@' . $reference ) )->setTimezone( wp_timezone() )->modify( '+' . $days . ' days' )->setTime( 23, 59, 59 ) : null;
+		// Record declarations for manual review even if the date is uncertain, an
+		// extension may apply, or the customer already withdrew from another item.
+		$allowed = (array) apply_filters( 'schrack_wc_return_eligible_statuses', array( 'pending', 'on-hold', 'processing', 'completed' ), $order );
+		$eligible = in_array( $order->get_status(), $allowed, true );
 		return array(
-			'eligible'       => true,
-			'message'        => '',
-			'deadline'       => $deadline,
-			'days_remaining' => $days_remaining,
+			'eligible'       => $eligible,
+			'message'        => $eligible ? '' : 'Comanda nu este activă. Puteți transmite declarația prin e-mail.',
+			'deadline'       => $deadline ? $deadline->format( get_option( 'date_format' ) ) : '',
+			'days_remaining' => $deadline ? max( 0, (int) ceil( ( $deadline->getTimestamp() - time() ) / DAY_IN_SECONDS ) ) : 0,
 		);
 	}
 
@@ -618,15 +592,7 @@ class Schrack_Return_Manager {
 		?>
 		<section class="schrack-account schrack-account--returns">
 			<div class="schrack-account__inner">
-				<?php if ( is_user_logged_in() ) : ?>
-					<div class="schrack-account__panel schrack-account__panel--wide">
-						<h3><?php esc_html_e( 'Retur din contul tau', 'schrack-woocommerce-sync' ); ?></h3>
-						<p><?php esc_html_e( 'Deschide comanda din lista de comenzi si selecteaza produsele pe care vrei sa le returnezi.', 'schrack-woocommerce-sync' ); ?></p>
-						<a class="schrack-account__button" href="<?php echo esc_url( $this->orders_url() ); ?>"><?php esc_html_e( 'Vezi comenzile mele', 'schrack-woocommerce-sync' ); ?></a>
-					</div>
-				<?php else : ?>
-					<?php echo $this->render_guest_form( $this->current_url() ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?>
-				<?php endif; ?>
+				<?php echo $this->render_guest_form( $this->current_url() ); ?>
 			</div>
 		</section>
 		<?php
@@ -647,7 +613,7 @@ class Schrack_Return_Manager {
 		if ( $eligibility['eligible'] || is_array( $request ) ) {
 			$actions['schrack-return'] = array(
 				'url'  => $order->get_view_order_url() . '#schrack-order-return',
-				'name' => is_array( $request ) ? __( 'Vezi returul', 'schrack-woocommerce-sync' ) : __( 'Solicita retur', 'schrack-woocommerce-sync' ),
+				'name' => is_array( $request ) ? __( 'Vezi returul', 'schrack-woocommerce-sync' ) : __( 'Retrageți-vă din contract aici', 'schrack-woocommerce-sync' ),
 			);
 		}
 
@@ -700,6 +666,18 @@ class Schrack_Return_Manager {
 						<strong><?php esc_html_e( 'Email:', 'schrack-woocommerce-sync' ); ?></strong> <?php echo esc_html( (string) ( $request['email'] ?? '-' ) ); ?><br>
 						<strong><?php esc_html_e( 'Telefon:', 'schrack-woocommerce-sync' ); ?></strong> <?php echo esc_html( (string) ( $request['phone'] ?? '-' ) ); ?></p>
 
+					<?php if ( ! empty( $request['receipt'] ) ) : ?>
+						<details><summary>Declarația transmisă</summary><?php echo nl2br( esc_html( $request['receipt'] ) ); ?></details>
+						<?php if ( ! $order->get_meta( '_schrack_receipt_' . $request['id'] ) && current_user_can( 'manage_woocommerce' ) ) : ?>
+							<?php wp_enqueue_script( 'schrack-store-forms', SCHRACK_WC_SYNC_URL . 'assets/store-forms.js', array(), SCHRACK_WC_SYNC_VERSION, true ); ?>
+							<div>
+								<button type="button" class="button" data-resend-receipt="<?php echo esc_attr( $request['id'] ); ?>"
+									data-order="<?php echo (int) $order->get_id(); ?>"
+									data-nonce="<?php echo esc_attr( wp_create_nonce( 'schrack_resend_' . $order->get_id() . '_' . $request['id'] ) ); ?>">Retrimite confirmarea</button>
+								<span data-store-result role="status">Confirmare netrimisă.</span>
+							</div>
+						<?php endif; ?>
+					<?php endif; ?>
 					<?php if ( ! empty( $items ) ) : ?>
 						<ul style="margin:0 0 10px 18px;">
 							<?php foreach ( $items as $item ) : ?>
@@ -799,17 +777,21 @@ class Schrack_Return_Manager {
 	/**
 	 * Validates item quantities posted by an authenticated customer.
 	 *
-	 * @return array<int,array<string,mixed>>
+	 * @return array<int,array<string,mixed>>|null
 	 */
-	private function validated_account_items( WC_Order $order ): array {
+	private function validated_account_items( WC_Order $order ): ?array {
 		$posted = isset( $_POST['return_items'] ) && is_array( $_POST['return_items'] ) ? wp_unslash( $_POST['return_items'] ) : array(); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
 		$items  = array();
 
 		foreach ( $order->get_items( 'line_item' ) as $item_id => $item ) {
-			$quantity = isset( $posted[ $item_id ] ) ? absint( $posted[ $item_id ] ) : 0;
+			$input = $posted[ $item_id ] ?? '0';
+			unset( $posted[ $item_id ] );
+			if ( ! is_string( $input ) || ( '' !== $input && ! ctype_digit( $input ) ) ) { return null; }
+			$quantity = (int) $input;
 			$maximum  = max( 0, (int) $item->get_quantity() );
 
-			if ( $quantity < 1 || $quantity > $maximum ) {
+			if ( $quantity > $maximum ) { return null; }
+			if ( 0 === $quantity ) {
 				continue;
 			}
 
@@ -823,7 +805,7 @@ class Schrack_Return_Manager {
 			);
 		}
 
-		return $items;
+		return $posted ? null : $items;
 	}
 
 	/**
@@ -878,7 +860,7 @@ class Schrack_Return_Manager {
 			return true;
 		}
 
-		set_transient( $key, $count + 1, HOUR_IN_SECONDS );
+		set_transient( $key, $count + 1, 15 * MINUTE_IN_SECONDS );
 
 		return false;
 	}
@@ -893,74 +875,109 @@ class Schrack_Return_Manager {
 		return sprintf( 'RET-%d-%s', $order->get_id(), $random );
 	}
 
-	/**
-	 * Formats a return request as an internal order note.
-	 *
-	 * @param array<string,mixed> $request Request data.
-	 */
-	private function order_note( array $request ): string {
-		$lines = array(
-			__( 'Cerere de retur primita.', 'schrack-woocommerce-sync' ),
-			'ID: ' . (string) $request['id'],
-			__( 'Sursa:', 'schrack-woocommerce-sync' ) . ' ' . ( 'account' === $request['source'] ? __( 'cont client', 'schrack-woocommerce-sync' ) : __( 'formular vizitator', 'schrack-woocommerce-sync' ) ),
-			__( 'Motiv:', 'schrack-woocommerce-sync' ) . ' ' . (string) $request['reason_label'],
-		);
-
-		if ( ! empty( $request['items'] ) && is_array( $request['items'] ) ) {
-			foreach ( $request['items'] as $item ) {
-				$lines[] = sprintf( '%d x %s%s', (int) $item['quantity'], (string) $item['name'], '' !== (string) $item['sku'] ? ' (SKU: ' . (string) $item['sku'] . ')' : '' );
+	/** Serialize changes to the order's request list, never the mail transports. */
+	private function store_declaration( WC_Order $order, array $request ): array {
+		global $wpdb;
+		$lock = 'schrack_returns_' . md5( $wpdb->prefix . ':' . $order->get_id() );
+		$error = array( 'error', 'Nu am putut confirma înregistrarea. Verificați e-mailul sau trimiteți declarația la ' . Schrack_Store_Policies::details()['email'] . '.' );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, 3)', $lock ) ) ) {
+			return $error;
+		}
+		try {
+			$order->read_meta_data( true );
+			$requests = $this->requests( $order );
+			// Suppress an accidental double submit, not subsequent partial withdrawals.
+			$fields = array( 'source', 'declarant', 'email', 'phone', 'reason', 'items', 'message', 'guest_description' );
+			$payload = array_intersect_key( $request, array_flip( $fields ) );
+			foreach ( array_reverse( $requests ) as $previous ) {
+				if ( ! empty( $previous['created_at'] ) && strtotime( $previous['created_at'] . ' UTC' ) > time() - 300
+					&& $payload === array_intersect_key( $previous, $payload ) ) {
+					return array( 'success', 'Declarația a fost deja înregistrată. Referință ' . $previous['id'] . '.' );
+				}
 			}
-		} elseif ( '' !== (string) $request['guest_description'] ) {
-			$lines[] = __( 'Produse:', 'schrack-woocommerce-sync' ) . ' ' . (string) $request['guest_description'];
+			$request['receipt'] = $this->receipt( $request );
+			$requests[] = $request;
+			$order->update_meta_data( self::META_KEY, $requests );
+			$order->save_meta_data();
+			$order->read_meta_data( true );
+			if ( ( $this->latest_request( $order )['id'] ?? '' ) !== $request['id'] ) { return $error; }
+		} catch ( Throwable $exception ) {
+			return $error;
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 		}
 
-		if ( '' !== (string) $request['message'] ) {
-			$lines[] = __( 'Detalii:', 'schrack-woocommerce-sync' ) . ' ' . (string) $request['message'];
+		$sent = $this->email_receipt( $order, $request );
+		$order->add_order_note( 'Declarație de retragere ' . $request['id'] . '. Verificați termenul în funcție de primirea ultimului produs sau de încheierea contractului de servicii.' );
+		$subject = 'Retragere din contract · comanda #' . $request['order_number'];
+		$body = $request['receipt'] . "\n\n" . $order->get_edit_order_url();
+		if ( ! $sent ) { $body .= "\nConfirmarea prin e-mail a eșuat. Retrimiteți-o din comandă."; }
+		try {
+			$notified = wp_mail( Schrack_Store_Policies::details()['email'], $subject, $body );
+		} catch ( Throwable $exception ) {
+			$notified = false;
 		}
-
-		return implode( "\n", $lines );
+		if ( ! $notified ) {
+			$order->add_order_note( 'Notificarea magazinului privind retragerea nu a putut fi trimisă.' );
+		}
+		$status = 'Declarația a fost înregistrată. Referință ' . $request['id'] . '. ';
+		$status .= $sent ? 'Verificați e-mailul pentru confirmare.' : 'Trimiterea e-mailului a eșuat. Magazinul va putea retrimite confirmarea. Nu retrimiteți declarația.';
+		return array( 'success', $status );
 	}
 
-	/**
-	 * Sends admin and customer email notifications.
-	 *
-	 * @param array<string,mixed> $request Request data.
-	 */
-	private function send_notifications( WC_Order $order, array $request ): void {
-		$admin_email = sanitize_email( (string) get_option( 'admin_email' ) );
-		$customer_email = sanitize_email( (string) $request['email'] );
-		$subject = sprintf(
-			/* translators: %s: order number. */
-			__( 'Cerere de retur pentru comanda #%s', 'schrack-woocommerce-sync' ),
-			$order->get_order_number()
-		);
-		$message = $this->order_note( $request );
-
-		if ( method_exists( $order, 'get_edit_order_url' ) ) {
-			$message .= "\n" . __( 'Comanda:', 'schrack-woocommerce-sync' ) . ' ' . $order->get_edit_order_url();
-		}
-
-		if ( is_email( $admin_email ) ) {
-			wp_mail( $admin_email, $subject, $message );
-		}
-
-		if ( is_email( $customer_email ) ) {
-			$customer_subject = sprintf(
-				/* translators: %s: order number. */
-				__( 'Am inregistrat returul pentru comanda #%s', 'schrack-woocommerce-sync' ),
-				$order->get_order_number()
-			);
-			$customer_message = implode(
-				"\n",
-				array(
-					__( 'Cererea ta de retur a fost inregistrata.', 'schrack-woocommerce-sync' ),
-					'ID: ' . (string) $request['id'],
-					__( 'Echipa magazinului te va contacta cu pasii urmatori.', 'schrack-woocommerce-sync' ),
-				)
-			);
-			wp_mail( $customer_email, $customer_subject, $customer_message );
-		}
+	/** Preserve the original declaration, including the instant of transmission, for resends. */
+	private function receipt( array $request ): string {
+		$when = wp_date( 'd.m.Y H:i:s P', strtotime( $request['created_at'] . ' UTC' ) );
+		return implode( "\n", array(
+			'GENE SYS SECURITY SRL · Confirmăm primirea declarației de retragere ' . $request['id'] . '.',
+			'Data și ora transmiterii: ' . $when,
+			'Declarant: ' . $request['declarant'],
+			'E-mail pentru confirmare: ' . $request['email'],
+			'Telefon: ' . ( $request['phone'] ?: '—' ),
+			'Declar că mă retrag din contractul aferent comenzii #' . $request['order_number'] . '.',
+			'Bunuri sau servicii: ' . implode( "\n", $this->request_product_lines( $request ) ),
+			'Motiv: ' . $request['reason_label'],
+			'Detalii: ' . $request['message'],
+			'Informații despre retur și rambursare: ' . Schrack_Store_Policies::url( 'returns' ),
+		) );
 	}
+
+	private function email_receipt( WC_Order $order, array $request ): bool {
+		try {
+			$sent = wp_mail( $request['email'], 'Confirmare de primire a retragerii · ' . $request['id'], $request['receipt'] );
+		} catch ( Throwable $exception ) {
+			$sent = false;
+		}
+		if ( $sent ) {
+			$order->update_meta_data( '_schrack_receipt_' . $request['id'], current_time( 'mysql', true ) );
+			$order->save_meta_data();
+		} else {
+			$order->add_order_note( 'E-mailul de confirmare a retragerii ' . $request['id'] . ' nu a fost trimis. Retrimiteți-l din detaliile comenzii.' );
+		}
+		return $sent;
+	}
+
+	public function resend_receipt(): void {
+		$order_id = absint( $this->posted_text( 'order_id' ) );
+		$id = $this->posted_text( 'receipt_id' );
+		if ( ! current_user_can( 'manage_woocommerce' ) || ! current_user_can( 'edit_shop_order', $order_id )
+			|| ! wp_verify_nonce( $this->posted_text( 'receipt_nonce' ), 'schrack_resend_' . $order_id . '_' . $id ) ) {
+			wp_die( 'Acces interzis.', '', array( 'response' => 403 ) );
+		}
+		$order = wc_get_order( $order_id );
+		if ( $order instanceof WC_Order ) {
+			foreach ( $this->requests( $order ) as $request ) {
+				if ( $id === $request['id'] && ! empty( $request['receipt'] ) && is_email( $request['email'] ) ) {
+					if ( $order->get_meta( '_schrack_receipt_' . $id ) || $this->email_receipt( $order, $request ) ) {
+						wp_send_json_success( 'Confirmarea a fost trimisă.' );
+					}
+					wp_send_json_error( 'Trimiterea a eșuat. Verificați serviciul de e-mail.', 500 );
+				}
+			}
+		}
+		wp_send_json_error( 'Declarația nu a fost găsită.', 404 );
+	}
+
 
 	/**
 	 * Renders a saved request to the customer.
@@ -1041,6 +1058,10 @@ class Schrack_Return_Manager {
 	 * Redirects with a short-lived return notice.
 	 */
 	private function redirect_with_notice( string $redirect, string $type, string $message ): never {
+		if ( wp_doing_ajax() ) {
+			if ( 'success' === $type ) { wp_send_json_success( $message ); }
+			wp_send_json_error( $message, 400 );
+		}
 		$key = function_exists( 'wp_generate_uuid4' ) ? wp_generate_uuid4() : uniqid( 'return_', true );
 		$key = sanitize_key( $key );
 
@@ -1079,9 +1100,9 @@ class Schrack_Return_Manager {
 		ob_start();
 		?>
 		<label class="schrack-account__field">
-			<span><?php esc_html_e( 'Motivul returului', 'schrack-woocommerce-sync' ); ?> *</span>
-			<select name="return_reason" required>
-				<option value=""><?php esc_html_e( 'Alege motivul', 'schrack-woocommerce-sync' ); ?></option>
+			<span>Motivul retragerii (opțional)</span>
+			<select name="return_reason">
+				<option value=""><?php esc_html_e( 'Fără motiv declarat', 'schrack-woocommerce-sync' ); ?></option>
 				<?php foreach ( $this->return_reasons() as $value => $label ) : ?>
 					<option value="<?php echo esc_attr( $value ); ?>"><?php echo esc_html( $label ); ?></option>
 				<?php endforeach; ?>
@@ -1114,7 +1135,7 @@ class Schrack_Return_Manager {
 	 */
 	private function textarea_field( string $name, string $label, bool $required, string $placeholder ): string {
 		return sprintf(
-			'<label class="schrack-account__field schrack-account__field--wide"><span>%1$s%2$s</span><textarea name="%3$s" rows="4" placeholder="%4$s"%5$s></textarea></label>',
+			'<label class="schrack-account__field schrack-account__field--wide"><span>%1$s%2$s</span><textarea name="%3$s" rows="4" maxlength="2000" placeholder="%4$s"%5$s></textarea></label>',
 			esc_html( $label ),
 			$required ? ' *' : '',
 			esc_attr( $name ),
@@ -1153,14 +1174,14 @@ class Schrack_Return_Manager {
 	 * Reads sanitized single-line POST text.
 	 */
 	private function posted_text( string $key ): string {
-		return isset( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) : '';
+		return isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $key ] ) ) : '';
 	}
 
 	/**
 	 * Reads sanitized multiline POST text.
 	 */
 	private function posted_textarea( string $key ): string {
-		$value = isset( $_POST[ $key ] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST[ $key ] ) ) : '';
+		$value = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? sanitize_textarea_field( wp_unslash( (string) $_POST[ $key ] ) ) : '';
 
 		return function_exists( 'mb_substr' ) ? mb_substr( $value, 0, 2000 ) : substr( $value, 0, 2000 );
 	}
@@ -1169,7 +1190,7 @@ class Schrack_Return_Manager {
 	 * Reads a safe redirect URL from POST.
 	 */
 	private function posted_url( string $key, string $fallback ): string {
-		$value = isset( $_POST[ $key ] ) ? esc_url_raw( wp_unslash( (string) $_POST[ $key ] ) ) : '';
+		$value = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? esc_url_raw( wp_unslash( (string) $_POST[ $key ] ) ) : '';
 
 		return '' !== $value ? wp_validate_redirect( $value, $fallback ) : $fallback;
 	}
@@ -1193,16 +1214,5 @@ class Schrack_Return_Manager {
 		$url = function_exists( 'wc_get_page_permalink' ) ? wc_get_page_permalink( 'myaccount' ) : '';
 
 		return is_string( $url ) && '' !== $url ? $url : home_url( '/' );
-	}
-
-	/**
-	 * Returns the native orders URL.
-	 */
-	private function orders_url(): string {
-		if ( function_exists( 'wc_get_account_endpoint_url' ) ) {
-			return wc_get_account_endpoint_url( 'orders' );
-		}
-
-		return $this->account_url();
 	}
 }

@@ -93,6 +93,7 @@ class Schrack_Registration_Renderer {
 							</label>
 						<?php endif; ?>
 
+						<p><?php echo Schrack_Store_Policies::link( 'privacy' ); ?></p>
 						<label class="schrack-register__terms schrack-register__terms--newsletter">
 							<input type="checkbox" name="<?php echo esc_attr( Schrack_Newsletter::FIELD_NAME ); ?>" value="yes">
 							<span><?php esc_html_e( 'Doresc sa primesc noutati si oferte prin email.', 'schrack-woocommerce-sync' ); ?></span>
@@ -209,7 +210,7 @@ class Schrack_Registration_Renderer {
 		}
 
 		$settings['redirect_url'] = esc_url_raw( (string) $settings['redirect_url'] );
-		$settings['terms_url']    = esc_url_raw( (string) $settings['terms_url'] );
+		$settings['terms_url']    = Schrack_Store_Policies::url( 'terms' );
 		$settings['accent_color'] = sanitize_hex_color( (string) $settings['accent_color'] ) ?: $defaults['accent_color'];
 		$settings['action_color'] = sanitize_hex_color( (string) $settings['action_color'] ) ?: $defaults['action_color'];
 		$settings['max_width']    = (string) max( 320, min( 1040, absint( $settings['max_width'] ) ) );

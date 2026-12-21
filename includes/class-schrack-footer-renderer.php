@@ -17,6 +17,9 @@ class Schrack_Footer_Renderer {
 	 */
 	public function render( array $settings, string $instance_id = '' ): string {
 		$settings = $this->sanitize_settings( $settings );
+		$store = Schrack_Store_Policies::details();
+		// Old Elementor templates contain a different street number.
+		$settings['address_two'] = $store['street'];
 
 		wp_enqueue_style( 'schrack-wc-footer' );
 		$defer_render = ! is_admin() && ! is_preview() && ! isset( $_GET['elementor-preview'] )
@@ -108,6 +111,7 @@ class Schrack_Footer_Renderer {
 								<span aria-hidden="true"></span>
 								<?php echo esc_html( $settings['phone_display'] ); ?>
 							</a>
+							<a href="mailto:<?php echo esc_attr( $store['email'] ); ?>"><?php echo esc_html( $store['email'] ); ?></a>
 							<div>
 								<span aria-hidden="true"></span>
 								<p>
@@ -162,6 +166,7 @@ class Schrack_Footer_Renderer {
 				<?php endif; ?>
 
 				<div class="schrack-footer__bottom">
+					<?php Schrack_Store_Policies::withdrawal_link(); ?>
 					<p class="schrack-footer__legal">
 						<?php echo esc_html( $settings['company_name'] ); ?> · CUI <?php echo esc_html( $settings['cui'] ); ?> · Reg. Com. <?php echo esc_html( $settings['reg_com'] ); ?> · <?php echo esc_html( $settings['cui_note'] ); ?> · EUID <?php echo esc_html( $settings['euid'] ); ?>
 					</p>
@@ -394,7 +399,7 @@ class Schrack_Footer_Renderer {
 			array( 'label' => __( 'Intrebari', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/#intrebari' ),
 			array( 'label' => __( 'Proiecte', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/proiecte' ),
 			array( 'label' => __( 'Finantare UE', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/finantare-ue' ),
-			array( 'label' => __( 'Contact', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/contact' ),
+			array( 'label' => __( 'Contact', 'schrack-woocommerce-sync' ), 'href' => Schrack_Store_Policies::url( 'contact' ) ),
 		);
 	}
 
@@ -406,12 +411,12 @@ class Schrack_Footer_Renderer {
 	private function legal_links(): array {
 		return array(
 			array( 'label' => __( 'Finantare UE', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/finantare-ue', 'external' => true ),
-			array( 'label' => __( 'Termeni si conditii', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/termeni-si-conditii', 'external' => true ),
-			array( 'label' => __( 'Politica de retur', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/politica-de-retur', 'external' => true ),
-			array( 'label' => __( 'Politica cookie', 'schrack-woocommerce-sync' ), 'href' => 'https://syshub.ro/politica-cookie-uri', 'external' => true ),
-			array( 'label' => 'GDPR', 'href' => 'https://syshub.ro/gdpr', 'external' => true ),
-			array( 'label' => 'ANPC', 'href' => 'https://anpc.ro/', 'external' => true ),
-			array( 'label' => __( 'SAL ANPC', 'schrack-woocommerce-sync' ), 'href' => 'https://anpc.ro/ce-este-sal/', 'external' => true ),
+			array( 'label' => 'Termeni și condiții', 'href' => Schrack_Store_Policies::url( 'terms' ), 'external' => false ),
+			array( 'label' => 'Livrare', 'href' => Schrack_Store_Policies::url( 'terms', 'livrare' ), 'external' => false ),
+			array( 'label' => 'Anulare comandă', 'href' => Schrack_Store_Policies::url( 'terms', 'anulare' ), 'external' => false ),
+			array( 'label' => 'Politica de retur', 'href' => Schrack_Store_Policies::url( 'returns' ), 'external' => false ),
+			array( 'label' => 'Confidențialitate și GDPR', 'href' => Schrack_Store_Policies::url( 'privacy' ), 'external' => false ),
+			array( 'label' => 'Cookie-uri', 'href' => Schrack_Store_Policies::url( 'privacy', 'cookie' ), 'external' => false ),
 		);
 	}
 

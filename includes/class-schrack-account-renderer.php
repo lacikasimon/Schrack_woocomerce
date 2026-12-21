@@ -403,7 +403,7 @@ class Schrack_Account_Renderer {
 
 			<label class="schrack-account__terms">
 				<input type="checkbox" name="terms" value="yes" required>
-				<span><?php esc_html_e( 'Sunt de acord cu politica magazinului.', 'schrack-woocommerce-sync' ); ?></span>
+				<span>Accept <?php echo Schrack_Store_Policies::link( 'terms', 'termenii și condițiile' ); ?>. Am citit <?php echo Schrack_Store_Policies::link( 'privacy' ); ?>.</span>
 			</label>
 
 			<label class="schrack-account__terms schrack-account__terms--newsletter">
@@ -634,7 +634,7 @@ class Schrack_Account_Renderer {
 			<div class="schrack-account__panel-head">
 				<div>
 					<h3><?php echo esc_html( sprintf( __( 'Retur pentru comanda #%s', 'schrack-woocommerce-sync' ), $order->get_order_number() ) ); ?></h3>
-					<p><?php esc_html_e( 'Selecteaza produsele si cantitatile pe care vrei sa le returnezi.', 'schrack-woocommerce-sync' ); ?></p>
+					<p><?php esc_html_e( 'Puteți transmite o declarație pentru întreaga comandă sau pentru anumite produse.', 'schrack-woocommerce-sync' ); ?></p>
 				</div>
 				<a href="<?php echo esc_url( $this->section_url( 'returns' ) ); ?>"><?php esc_html_e( 'Inapoi la retururi', 'schrack-woocommerce-sync' ); ?></a>
 			</div>
@@ -755,7 +755,7 @@ class Schrack_Account_Renderer {
 					<strong><?php esc_html_e( 'Vrei sa returnezi produse din aceasta comanda?', 'schrack-woocommerce-sync' ); ?></strong>
 					<p><?php esc_html_e( 'Formularul de retur se completeaza pe pagina dedicata din contul tau.', 'schrack-woocommerce-sync' ); ?></p>
 				</div>
-				<a class="schrack-account__button is-secondary" href="<?php echo esc_url( $this->return_order_url( (int) $order->get_id() ) ); ?>"><?php esc_html_e( 'Deschide formularul de retur', 'schrack-woocommerce-sync' ); ?></a>
+				<a class="schrack-account__button is-secondary" href="<?php echo esc_url( $this->return_order_url( (int) $order->get_id() ) ); ?>"><?php esc_html_e( 'Retrageți-vă din contract aici', 'schrack-woocommerce-sync' ); ?></a>
 			</div>
 		</div>
 		<?php
@@ -1126,14 +1126,8 @@ class Schrack_Account_Renderer {
 	private function return_order_card( WC_Order $order, bool $has_request, array $eligibility ): string {
 		$order_date = $order->get_date_created();
 		$items      = $this->order_preview_items( $order );
-		$label      = $has_request
-			? __( 'Retur solicitat', 'schrack-woocommerce-sync' )
-			: sprintf(
-				/* translators: %d: remaining return days. */
-				_n( 'Retur disponibil: %d zi', 'Retur disponibil: %d zile', $eligibility['days_remaining'], 'schrack-woocommerce-sync' ),
-				$eligibility['days_remaining']
-			);
-		$action     = $has_request ? __( 'Vezi returul', 'schrack-woocommerce-sync' ) : __( 'Solicita retur', 'schrack-woocommerce-sync' );
+		$label      = $has_request ? 'Retragere înregistrată' : 'Declarație de retragere';
+		$action     = $has_request ? __( 'Vezi returul', 'schrack-woocommerce-sync' ) : __( 'Retrageți-vă din contract aici', 'schrack-woocommerce-sync' );
 
 		ob_start();
 		?>
@@ -1178,16 +1172,7 @@ class Schrack_Account_Renderer {
 				esc_html__( 'Retur solicitat', 'schrack-woocommerce-sync' )
 			);
 		} elseif ( $return_eligible['eligible'] ) {
-			$return_badge = sprintf(
-				'<em class="schrack-account__order-status is-return-eligible">%s</em>',
-				esc_html(
-					sprintf(
-						/* translators: %d: remaining return days. */
-						_n( 'Retur: %d zi', 'Retur: %d zile', $return_eligible['days_remaining'], 'schrack-woocommerce-sync' ),
-						$return_eligible['days_remaining']
-					)
-				)
-			);
+			$return_badge = '<em class="schrack-account__order-status is-return-eligible">Retragere din contract</em>';
 		}
 
 		return sprintf(

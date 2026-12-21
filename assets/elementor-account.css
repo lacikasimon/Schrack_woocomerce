@@ -1185,3 +1185,18 @@
 		width: 100%;
 	}
 }
+
+.schrack-account__return-form [aria-disabled="true"] { opacity: .7; cursor: default; }
+.schrack-account__return-form [data-store-result]:not(:empty) {
+	background: #edf7f0;
+	color: #135c33;
+	border-radius: 6px;
+	padding: 12px;
+	overflow-wrap: anywhere;
+}
+.schrack-account__return-form [data-store-result].is-error {
+	background: #fff1f1;
+	color: #8e1c24;
+}
+.schrack-account__return-form summary { cursor: pointer; color: var(--schrack-account-accent); }
+.schrack-account__return-form details[open] summary { margin-bottom: 12px; }
