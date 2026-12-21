@@ -3,6 +3,7 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class Schrack_Store_Policies {
+	public const SAL_URL = 'https://reclamatiisal.anpc.ro/';
 	private const OPTION = 'schrack_store_details';
 	private const PAGES = array(
 		'terms'   => 'terms-conditions',

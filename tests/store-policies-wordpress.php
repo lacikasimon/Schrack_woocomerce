@@ -39,10 +39,11 @@ foreach ( array( 'name="terms"', '/terms-conditions/', '/privacy/', '#retragere'
 }
 $check( ! str_contains( $checkout, 'stale template' ) && ! str_contains( $checkout, '/terms-and-conditions/' ), 'Checkout shows old template' );
 $footer = ( new Schrack_Footer_Renderer() )->render( array( 'address_two' => 'Baritiu 88' ) );
-foreach ( array( 'office@syshub.ro', 'Barițiu 86', '#retragere', 'NETOPIA', 'SAL ANPC' ) as $token ) {
+foreach ( array( 'office@syshub.ro', 'Barițiu 86', '#retragere', 'NETOPIA', 'SAL ANPC', 'href="https://reclamatiisal.anpc.ro/"' ) as $token ) {
 	$check( str_contains( $footer, $token ), 'Footer missing ' . $token );
 }
 $check( ! str_contains( $footer, 'Baritiu 88' ), 'Obsolete Elementor address' );
+$check( ! str_contains( $footer, 'anpc-sol-' ) && ! str_contains( $footer, 'ce-este-sal' ), 'Retired dispute links' );
 $product = new WC_Product_Simple();
 $product->set_slug( 'servicii-de-montaj-baterie-pentru-sistemul-fotovoltaic' );
 $check( str_contains( $product->get_short_description(), 'manopera' ), 'Service scope missing' );

@@ -447,15 +447,8 @@ class Schrack_Footer_Renderer {
 			),
 			array(
 				'label'  => __( 'SAL ANPC', 'schrack-woocommerce-sync' ),
-				'href'   => 'https://anpc.ro/ce-este-sal/',
+				'href'   => Schrack_Store_Policies::SAL_URL,
 				'src'    => 'https://syshub.ro/assets/anpc-sal-BLYQEtJZ.svg',
-				'width'  => 250,
-				'height' => 62,
-			),
-			array(
-				'label'  => __( 'Redresare consumatori UE', 'schrack-woocommerce-sync' ),
-				'href'   => 'https://consumer-redress.ec.europa.eu/site-relocation_en',
-				'src'    => 'https://syshub.ro/assets/anpc-sol-vgITSumg.svg',
 				'width'  => 250,
 				'height' => 62,
 			),
