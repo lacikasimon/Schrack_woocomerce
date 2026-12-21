@@ -132,6 +132,9 @@
 		list.append(row(editor));
 		return;
 	}
+	root.closest('#schrack-price-review').addEventListener('schrack-exclusion-changed', event => {
+		if (event.target !== root && !busy && (list.children.length || only)) run(() => load(page, only, search));
+	});
 	form.addEventListener('submit', event => {
 		event.preventDefault();
 		run(() => load(1, false, form.elements.term.value.trim()));

@@ -235,6 +235,7 @@ class Schrack_Admin {
 		if ( str_contains( $hook_suffix, 'schrack-sync-price-units' ) ) {
 			wp_enqueue_script( 'schrack-price-review', SCHRACK_WC_SYNC_URL . 'assets/admin-price-review.js', array(), SCHRACK_WC_SYNC_VERSION, true );
 			wp_enqueue_script( 'schrack-price-exclusions', SCHRACK_WC_SYNC_URL . 'assets/admin-price-exclusions.js', array(), SCHRACK_WC_SYNC_VERSION, true );
+			wp_enqueue_script( 'schrack-price-exclusion-batch', SCHRACK_WC_SYNC_URL . 'assets/admin-price-exclusion-batch.js', array(), SCHRACK_WC_SYNC_VERSION, true );
 		}
 		if ( str_contains( $hook_suffix, 'schrack-sync-export' ) ) {
 			wp_enqueue_script( 'schrack-wc-product-transfer', SCHRACK_WC_SYNC_URL . 'assets/product-transfer.js', array( 'schrack-wc-sync-admin' ), (string) filemtime( SCHRACK_WC_SYNC_PATH . 'assets/product-transfer.js' ), true );

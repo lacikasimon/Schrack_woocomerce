@@ -6,7 +6,7 @@
 	const get = selector => root.querySelector(selector);
 	const control = name => get('[data-op="' + name + '"]');
 	const form = get('[data-search]');
-	const body = get('tbody');
+	const body = get('[data-results] tbody');
 	const number = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 6 });
 	const money = new Intl.NumberFormat('ro-RO', {
 		style: 'currency', currency: root.dataset.currency,

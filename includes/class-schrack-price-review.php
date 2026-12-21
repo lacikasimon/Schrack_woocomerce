@@ -426,6 +426,19 @@ final class Schrack_Price_Review {
 		return array( 'state' => $state, 'counts' => $counts, 'rows' => $rows, 'page' => $page, 'pages' => $pages );
 	}
 
+	/** Both individual and list changes invalidate an earlier offer of repair. */
+	private function change_exclusion( array $input ): array {
+		global $wpdb;
+		$product = Schrack_Price_Exclusions::change( $input );
+		if ( $product['excluded'] && ! empty( get_option( self::ACTION, array() )['id'] ) ) {
+			$this->check( $wpdb->query( $wpdb->prepare(
+				"UPDATE {$this->table} SET status='changed' WHERE product_id=%d AND status IN ('pending','blocked')",
+				$product['id']
+			) ) );
+		}
+		return $product;
+	}
+
 	/** A single writer per site. A second tab or duplicate POST cannot advance a newer preview. */
 	public function request( array $input ): array {
 		global $wpdb;
@@ -444,23 +457,20 @@ final class Schrack_Price_Review {
 			return array( 'product' => $product );
 		}
 		$lock = 'schrack-price-' . md5( DB_NAME . $wpdb->prefix );
-		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
+		// The catalog preview and code-list panel can request their initial status together.
+		$wait = in_array( $op, array( 'status', 'bulk_status' ), true ) ? 3 : 0;
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,%d)', $lock, $wait ) ) ) {
 			throw new RuntimeException( 'Un lot este în curs. Verifică din nou starea.' );
 		}
 		try {
 			wp_cache_delete( self::ACTION, 'options' );
-			$state = get_option( self::ACTION, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 			if ( in_array( $op, array( 'exclude', 'include' ), true ) ) {
-				$product = Schrack_Price_Exclusions::change( $input );
-				// A later opt-in must never reactivate a previously offered repair.
-				if ( $product['excluded'] && $state['id'] ) {
-					$this->check( $wpdb->query( $wpdb->prepare(
-						"UPDATE {$this->table} SET status='changed' WHERE product_id=%d AND status IN ('pending','blocked')",
-						$product['id']
-					) ) );
-				}
-				return array( 'product' => $product );
+				return array( 'product' => $this->change_exclusion( $input ) );
 			}
+			if ( in_array( $op, array( 'bulk_status', 'bulk_preview', 'bulk_step', 'bulk_apply' ), true ) ) {
+				return ( new Schrack_Price_Exclusion_Batch() )->request( $input, $this->change_exclusion(...) );
+			}
+			$state = get_option( self::ACTION, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 			if ( 'status' !== $op ) {
 				if ( ( $input['job'] ?? '' ) !== $state['id'] || (int) ( $input['revision'] ?? -1 ) !== $state['revision'] ) {
 					throw new RuntimeException( 'Starea s-a schimbat. Verifică rezultatele actuale.' );

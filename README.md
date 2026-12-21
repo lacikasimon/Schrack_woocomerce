@@ -216,6 +216,14 @@ In **WooCommerce → Prețuri unitare Schrack → Excluderi manuale de la actual
 
 The per-product flag `_schrack_price_sync_excluded` survives catalog imports. Excluded products skip price requests, price writes and repairs. Stock updates continue. Removing the flag leaves the current price unchanged until the next eligible sync. Existing approval requirements and quote records are preserved. Run a fresh preview to review or correct a product again after removing the exclusion.
 
+#### Bulk exclusion or reinclusion by code
+
+1. Open **WooCommerce → Prețuri unitare Schrack → Excludere sau reincludere după lista de coduri**. Paste WooCommerce SKUs or Schrack item numbers, or load a UTF-8 TXT or single-column CSV file without a header. Use plain codes separated by newlines, tabs, commas or semicolons. Each list accepts up to 10,000 entries and 1 MB.
+2. Choose **Exclude** or **Reinclude**, then **Previzualizează lista**. Review the current and proposed states and any supplier holds. Matching uses the entire code, ignores letter case for ASCII codes and preserves punctuation and leading zeros. Each product is counted once even if both its codes are listed. Missing, ambiguous, inaccessible or unrelated products and products already in the requested state are skipped.
+3. Confirm the count of eligible products across all pages. Filters only change the display. Changes to the input or direction require another preview. Saving rechecks each match, permission, current exclusion and approval requirement. Changed rows are skipped. The only product setting changed is the manual exclusion. Prices, stock and the individual approval policy stay intact.
+
+The latest list and its progress are stored separately per manager in the site-prefixed `schrack_price_exclusion_list` table and a non-autoloaded option. A new list replaces that manager's previous preview. Each request checks up to 100 codes or saves up to 20 changes. Keep the tab visible, or use **Pauză** and **Continuă lista** to resume. After a connection failure, check the saved results before continuing. Only status reads retry automatically.
+
 For supplier-like product pages and technical filtering, use the default detailed XML catalog format. The importer reads the large XML response incrementally, pairs structured property/facet names with their values, promotes categorical values to global WooCommerce attributes, and stores datasheet/CAD/drawing links in a dedicated product document section. Attribute facets are recalculated when the shopper changes category, with an in-facet value search for longer lists.
 
 Frontend unit prices include the imported sales unit directly after the price (for example `301,60 lei / m.`) on product pages, product cards, search results, and cart unit-price rows.

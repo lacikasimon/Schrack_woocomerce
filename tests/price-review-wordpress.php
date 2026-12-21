@@ -304,4 +304,94 @@ $set( $cable, 'exclude' );
 $mapper->update_price_fast( $cable, 2222 );
 review_check( $set( $cable, 'include' )['reason'] && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true ), 'Manual opt-in never clears built-in protection or replaces a pending quote' );
 review_check( 'blocked' === $review->plan( $cable )['status'], 'Approval still required after opt-in' );
+
+// Per-manager SKU lists never take product IDs, prices or eligibility from the browser.
+$batch = $review->request( array( 'operation' => 'bulk_status' ) );
+$bulk = static function ( string $op, array $params = array() ) use ( &$batch, $review ): void {
+	$batch = $review->request( $params + array(
+		'operation' => 'bulk_' . $op,
+		'job'       => $batch['state']['id'],
+		'revision'  => $batch['state']['revision'],
+	) );
+};
+$bad_list = static function ( string $op, array $params = array() ) use ( $bulk ): void {
+	try {
+		$bulk( $op, $params );
+	} catch ( RuntimeException $error ) {
+		return;
+	}
+	throw new RuntimeException( 'Unsafe list operation accepted: ' . $op );
+};
+$bad_list( 'preview', array( 'mode' => 'exclude', 'codes' => " ,\n;" ) );
+$bad_list( 'preview', array( 'mode' => 'delete', 'codes' => 'TEST' ) );
+$bad_list( 'preview', array( 'mode' => 'exclude', 'codes' => str_repeat( "TEST\n", 10001 ) ) );
+$first = $prefix . 'PAUSE';
+$alias = $seed( $prefix . 'ALIAS', array( '_schrack_item_number' => '000007', '_schrack_price_unit' => 1, '_schrack_raw_feed_data' => '[]' ) );
+$seed( $prefix . 'AMB1', array( '_schrack_item_number' => 'SHARED-CODE' ) );
+$seed( $prefix . 'AMB2', array( '_schrack_item_number' => 'SHARED-CODE' ) );
+$codes = "\xEF\xBB\xBF" . strtolower( $first ) . "\r\n $first ; 000007,{$prefix}ALIAS\tXC150512--\nSHARED-CODE\n{$prefix}ERP\n{$prefix}PAUS\n7";
+$initial = $prices( $target );
+$bulk( 'preview', array( 'mode' => 'exclude', 'codes' => $codes ) );
+$bad_list( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes' ) );
+$bulk( 'step' );
+review_check( 'ready' === $batch['state']['phase'] && ! Schrack_Price_Exclusions::excluded( $target ), 'Preview cannot write product data' );
+review_check( 3 === $batch['counts']['pending'] && 2 === $batch['counts']['duplicate'] && 1 === $batch['counts']['ambiguous']
+	&& 1 === $batch['counts']['restricted'] && 2 === $batch['counts']['missing'], 'Exact matches, alternative item number, numeric codes, ambiguous and duplicate rows' );
+review_check( $batch['rows'][4]['product']['reason'] && '000007' === $batch['rows'][2]['code'], 'Show built-in hold and keep leading zeros' );
+$bad_list( 'apply', array( 'mode' => 'exclude' ) );
+$bad_list( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
+$bad_list( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes', 'revision' => 0 ) );
+$bad_list( 'step' );
+$second_user = wp_create_user( 'bulk-test-' . $prefix, wp_generate_password() );
+( new WP_User( $second_user ) )->set_role( 'administrator' );
+wp_set_current_user( $second_user );
+review_check( 'idle' === $review->request( array( 'operation' => 'bulk_status' ) )['state']['phase'], 'Preview is private to the manager' );
+$bad_list( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes' ) );
+wp_set_current_user( $user );
+update_post_meta( $alias, '_schrack_item_number', '000008' );
+$bulk( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes', 'codes' => $prefix . 'OK', 'product' => $correct, 'filter' => 'missing' ) );
+review_check( 2 === $batch['counts']['saved'] && 1 === $batch['counts']['stale'] && ! Schrack_Price_Exclusions::excluded( $alias )
+	&& ! Schrack_Price_Exclusions::excluded( $correct ) && Schrack_Price_Exclusions::excluded( $target )
+	&& Schrack_Price_Exclusions::excluded( $cable ), 'Use only server preview, all pages, skip changed SKU' );
+$bad_list( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes' ) );
+$bulk( 'preview', array( 'mode' => 'include', 'codes' => "$first,XC150512--,{$prefix}OK" ) );
+$bulk( 'step' );
+review_check( 2 === $batch['counts']['pending'] && 1 === $batch['counts']['unchanged'], 'Only remove existing exclusions' );
+$bulk( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
+review_check( 2 === $batch['counts']['saved'] && ! Schrack_Price_Exclusions::excluded( $target ) && ! Schrack_Price_Exclusions::excluded( $cable )
+	&& 'blocked' === $review->plan( $cable )['status'] && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true )
+	&& $initial === $prices( $target ), 'Bulk opt-in preserves approval policy, pending quotes and prices' );
+$many = array();
+for ( $i = 1; $i <= 27; ++$i ) {
+	$code = sprintf( 'BULK-TEST-%03d', $i );
+	$many[] = $code;
+	$seed( $code, array( '_schrack_price_unit' => 1, '_schrack_raw_feed_data' => '[]' ) );
+}
+$large = implode( "\n", array_merge( $many, array( '000008' ), array_map( static fn( $n ) => 'UNMATCHED-' . $n, range( 1, 84 ) ), array( $prefix . 'ALIAS' ) ) );
+$bulk( 'preview', array( 'mode' => 'exclude', 'codes' => $large ) );
+$bulk( 'step' );
+review_check( 'scan' === $batch['state']['phase'] && $batch['counts']['scan'] > 0, 'Bounded preview' );
+$bulk( 'status', array( 'restore' => 'yes', 'page' => 2 ) );
+review_check( $large === $batch['source'] && 26 === $batch['rows'][0]['position'], 'Restore list and page' );
+while ( 'scan' === $batch['state']['phase'] ) {
+	$bulk( 'step' );
+}
+review_check( 1 === $batch['counts']['duplicate'] && 28 === $batch['counts']['pending'], 'De-duplicate aliases across scan batches' );
+$bulk( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes' ) );
+review_check( 'apply' === $batch['state']['phase'] && $batch['counts']['saved'] <= 20, 'Bounded apply' );
+$old_version = $batch['state']['revision'];
+$bulk( 'status' );
+$bulk( 'step' );
+$bad_list( 'step', array( 'revision' => $old_version ) );
+while ( 'apply' === $batch['state']['phase'] ) {
+	$bulk( 'step' );
+}
+review_check( 28 === $batch['counts']['saved'] && ! $batch['counts']['failed'], 'Resume until complete' );
+$bulk( 'preview', array( 'mode' => 'include', 'codes' => implode( "\n", array_merge( $many, array( '000008' ) ) ) ) );
+$bulk( 'step' );
+$bulk( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
+while ( 'apply' === $batch['state']['phase'] ) {
+	$bulk( 'step' );
+}
+review_check( 28 === $batch['counts']['saved'] && ! $list( '', 'yes' ), 'All test exclusions released' );
 echo "Price review integration checks passed.\n";

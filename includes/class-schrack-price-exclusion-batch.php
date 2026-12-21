@@ -1,0 +1,269 @@
+<?php
+/** Per-manager preview and resumable application of manual Schrack price exclusions. */
+defined( 'ABSPATH' ) || exit;
+
+final class Schrack_Price_Exclusion_Batch {
+	private const SCAN_SIZE = 100;
+	private const SAVE_SIZE = 20;
+	private const PAGE_SIZE = 25;
+	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
+	private string $table;
+	private int $owner;
+
+	public function __construct() {
+		global $wpdb;
+		$this->owner = get_current_user_id();
+		$this->table = $wpdb->prefix . 'schrack_price_exclusion_list';
+	}
+
+	private function check( mixed $result ): mixed {
+		global $wpdb;
+		if ( false === $result || $wpdb->last_error ) {
+			throw new RuntimeException( 'Lista nu a putut fi procesată. Verifică starea înainte de a continua.' );
+		}
+		return $result;
+	}
+
+	/** Preserve punctuation and leading zeros. Never turn malformed input into a different SKU. */
+	private function start( array $input ): array {
+		global $wpdb;
+		$mode = $input['mode'] ?? '';
+		$text = $input['codes'] ?? '';
+		if ( ! in_array( $mode, array( 'exclude', 'include' ), true ) || ! is_string( $text ) || strlen( $text ) > 1048576 ) {
+			throw new RuntimeException( 'Alege operația și introdu o listă de maximum 1 MB.' );
+		}
+		$text  = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
+		$codes = preg_split( '/[\r\n,;\t]+/', $text, 10001, PREG_SPLIT_NO_EMPTY );
+		if ( count( $codes ) > 10000 ) {
+			throw new RuntimeException( 'Lista depășește 10.000 de poziții. Împarte codurile în mai multe liste.' );
+		}
+		$rows  = array();
+		$seen  = array();
+		foreach ( $codes as $code ) {
+			$code = trim( $code, ' ' );
+			if ( '' === $code ) {
+				continue;
+			}
+			if ( strlen( $code ) > 255 || preg_match( '/[\x00-\x1F\x7F]/', $code ) ) {
+				throw new RuntimeException( 'Folosește cel mult 10.000 de coduri, fiecare de maximum 255 de octeți, fără caractere de control.' );
+			}
+			$key = strtoupper( $code );
+			$rows[] = array( $code, isset( $seen[ $key ] ) ? 'duplicate' : 'scan' );
+			$seen[ $key ] = true;
+		}
+		if ( ! $rows ) {
+			throw new RuntimeException( 'Introdu cel puțin un cod de produs.' );
+		}
+
+		$collate = $wpdb->get_charset_collate();
+		$this->check( $wpdb->query( "CREATE TABLE IF NOT EXISTS {$this->table} (
+			owner_id bigint(20) unsigned NOT NULL,
+			job_id char(36) NOT NULL,
+			position_no int unsigned NOT NULL,
+			code varchar(255) NOT NULL,
+			status varchar(16) NOT NULL,
+			product_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			details longtext NULL,
+			PRIMARY KEY (owner_id,position_no),
+			KEY job_status (job_id,status,position_no),
+			KEY job_product (job_id,product_id)
+		) ENGINE=InnoDB {$collate}" ) );
+		$id = wp_generate_uuid4();
+		$this->check( $wpdb->query( 'START TRANSACTION' ) );
+		try {
+			$this->check( $wpdb->delete( $this->table, array( 'owner_id' => $this->owner ) ) );
+			foreach ( array_chunk( $rows, 250, true ) as $chunk ) {
+				$values = array();
+				foreach ( $chunk as $index => [ $code, $status ] ) {
+					$values[] = $wpdb->prepare( '(%d,%s,%d,%s,%s)', $this->owner, $id, $index + 1, $code, $status );
+				}
+				$this->check( $wpdb->query( "INSERT INTO {$this->table} (owner_id,job_id,position_no,code,status) VALUES " . implode( ',', $values ) ) );
+			}
+			$this->check( $wpdb->query( 'COMMIT' ) );
+		} catch ( Throwable $error ) {
+			$wpdb->query( 'ROLLBACK' );
+			throw $error;
+		}
+		return array( 'id' => $id, 'revision' => 0, 'phase' => 'scan', 'mode' => $mode, 'total' => count( $rows ) );
+	}
+
+	/** Exact SKU or supplier code. One product may match both fields. */
+	private function matches( array $rows ): array {
+		global $wpdb;
+		$codes = array_map( 'strtoupper', array_column( $rows, 'code' ) );
+		$slots = implode( ',', array_fill( 0, count( $codes ), '%s' ) );
+		$found = $this->check( $wpdb->get_results( $wpdb->prepare(
+			"SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m
+			JOIN {$wpdb->posts} p ON p.ID=m.post_id
+			WHERE m.meta_key IN ('_sku','_schrack_item_number') AND UPPER(m.meta_value) IN ({$slots})
+			AND p.post_type='product' AND p.post_status NOT IN ('trash','auto-draft')",
+			$codes
+		) ) );
+		$matches = array();
+		foreach ( $found as $item ) {
+			$matches[ strtoupper( $item->meta_value ) ][ (int) $item->post_id ] = true;
+		}
+		return $matches;
+	}
+
+	private function process( array &$state, callable $change ): void {
+		global $wpdb;
+		$save   = 'apply' === $state['phase'];
+		$status = $save ? 'pending' : 'scan';
+		$rows   = $this->check( $wpdb->get_results( $wpdb->prepare(
+			"SELECT position_no,code,details FROM {$this->table} WHERE job_id=%s AND status=%s ORDER BY position_no LIMIT %d",
+			$state['id'], $status, $save ? self::SAVE_SIZE : self::SCAN_SIZE
+		) ) );
+		if ( $rows ) {
+			$matches = $this->matches( $rows );
+			$ids = array();
+			foreach ( $matches as $candidates ) {
+				if ( 1 === count( $candidates ) ) {
+					$ids += $candidates;
+				}
+			}
+			$seen = array();
+			if ( $ids ) {
+				_prime_post_caches( array_keys( $ids ), false, true );
+				if ( ! $save ) {
+					$slots = implode( ',', array_fill( 0, count( $ids ), '%d' ) );
+					$known = $this->check( $wpdb->get_col( $wpdb->prepare(
+						"SELECT product_id FROM {$this->table} WHERE job_id=%s AND product_id IN ({$slots})",
+						array_merge( array( $state['id'] ), array_keys( $ids ) )
+					) ) );
+					$seen = array_fill_keys( $known, true );
+				}
+			}
+
+			$deadline = microtime( true ) + 3;
+			foreach ( $rows as $row ) {
+				$code = strtoupper( $row->code );
+				$candidates = $matches[ $code ] ?? array();
+				$id = 1 === count( $candidates ) ? array_key_first( $candidates ) : 0;
+				$product = $id ? Schrack_Price_Exclusions::product( $id ) : null;
+				if ( $product && $code !== strtoupper( $product['sku'] ) && $code !== strtoupper( $product['item'] ) ) {
+					// Ignore an obsolete duplicate meta value rather than targeting a different SKU.
+					$product = null;
+				}
+				$ticket = $product['ticket'] ?? '';
+				unset( $product['ticket'] );
+				$details = $product ? wp_json_encode( $product, JSON_THROW_ON_ERROR ) : null;
+				$where = array( 'job_id' => $state['id'], 'position_no' => $row->position_no );
+				if ( $save ) {
+					$result = 'stale';
+					if ( $product && $row->details === $details ) {
+						try {
+							$change( array( 'operation' => $state['mode'], 'product' => $id, 'ticket' => $ticket, 'confirm' => 'yes' ) );
+							$result = 'saved';
+						} catch ( RuntimeException $error ) {
+							$result = 'failed';
+						}
+					}
+					$this->check( $wpdb->update( $this->table, array( 'status' => $result ), $where ) );
+				} else {
+					$result = match ( true ) {
+						! $candidates => 'missing',
+						! $id => 'ambiguous',
+						! $product => 'restricted',
+						isset( $seen[ $id ] ) => 'duplicate',
+						$product['excluded'] === ( 'exclude' === $state['mode'] ) => 'unchanged',
+						default => 'pending',
+					};
+					if ( $product ) {
+						$seen[ $id ] = true;
+					}
+					$this->check( $wpdb->update( $this->table, array(
+						'status' => $result, 'product_id' => $product ? $id : 0, 'details' => $details,
+					), $where ) );
+				}
+				if ( microtime( true ) >= $deadline ) {
+					break;
+				}
+			}
+		}
+		$left = $this->check( $wpdb->get_var( $wpdb->prepare(
+			"SELECT 1 FROM {$this->table} WHERE job_id=%s AND status=%s LIMIT 1", $state['id'], $status
+		) ) );
+		if ( ! $left ) {
+			$state['phase'] = $save ? 'done' : 'ready';
+		}
+	}
+
+	private function view( array $state, array $input ): array {
+		global $wpdb;
+		$counts = array_fill_keys( self::STATUSES, 0 );
+		$rows   = array();
+		$page   = 1;
+		$pages  = 1;
+		if ( $state['id'] ) {
+			$groups = $this->check( $wpdb->get_results( $wpdb->prepare(
+				"SELECT status,COUNT(*) AS total FROM {$this->table} WHERE job_id=%s GROUP BY status", $state['id']
+			) ) );
+			foreach ( $groups as $group ) {
+				$counts[ $group->status ] = (int) $group->total;
+			}
+			if ( array_sum( $counts ) !== $state['total'] ) {
+				throw new RuntimeException( 'Lista salvată este incompletă. Reia previzualizarea.' );
+			}
+			$filter = $input['filter'] ?? '';
+			$where  = $wpdb->prepare( 'job_id=%s', $state['id'] );
+			$total  = $state['total'];
+			if ( is_string( $filter ) && isset( $counts[ $filter ] ) ) {
+				$where .= $wpdb->prepare( ' AND status=%s', $filter );
+				$total = $counts[ $filter ];
+			}
+			$pages = max( 1, (int) ceil( $total / self::PAGE_SIZE ) );
+			$page  = min( $pages, max( 1, absint( $input['page'] ?? 1 ) ) );
+			$items = $this->check( $wpdb->get_results( $wpdb->prepare(
+				"SELECT position_no,code,status,details FROM {$this->table} WHERE {$where} ORDER BY position_no LIMIT %d OFFSET %d",
+				self::PAGE_SIZE, ( $page - 1 ) * self::PAGE_SIZE
+			) ) );
+			foreach ( $items as $item ) {
+				$rows[] = array(
+					'position' => (int) $item->position_no,
+					'code'     => $item->code,
+					'status'   => $item->status,
+					'product'  => $item->details ? json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR ) : null,
+				);
+			}
+		}
+		return compact( 'state', 'counts', 'rows', 'page', 'pages' );
+	}
+
+	/** Called by the authenticated price-review handler under the same writer lock. */
+	public function request( array $input, callable $change ): array {
+		global $wpdb;
+		$key = 'schrack_exclusion_batch_' . $this->owner;
+		wp_cache_delete( $key, 'options' );
+		$state = get_option( $key, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
+		$op = $input['operation'];
+		if ( 'bulk_status' === $op ) {
+			$view = $this->view( $state, $input );
+			if ( $state['id'] && 'yes' === ( $input['restore'] ?? '' ) ) {
+				$view['source'] = implode( "\n", $this->check( $wpdb->get_col( $wpdb->prepare(
+					"SELECT code FROM {$this->table} WHERE job_id=%s ORDER BY position_no", $state['id']
+				) ) ) );
+			}
+			return $view;
+		}
+		if ( ( $input['job'] ?? '' ) !== $state['id'] || (int) ( $input['revision'] ?? -1 ) !== $state['revision'] ) {
+			throw new RuntimeException( 'Lista s-a schimbat. Verifică starea actuală.' );
+		}
+		if ( 'bulk_preview' === $op ) {
+			$state = $this->start( $input );
+		} elseif ( 'bulk_apply' === $op && 'ready' === $state['phase'] && 'yes' === ( $input['confirm'] ?? '' )
+			&& ( $input['mode'] ?? '' ) === $state['mode'] ) {
+			$state['phase'] = 'apply';
+			$this->process( $state, $change );
+		} elseif ( 'bulk_step' === $op && in_array( $state['phase'], array( 'scan', 'apply' ), true ) ) {
+			$this->process( $state, $change );
+		} else {
+			throw new RuntimeException( 'Finalizează previzualizarea și confirmă operația aleasă.' );
+		}
+		++$state['revision'];
+		if ( ! update_option( $key, $state, false ) ) {
+			throw new RuntimeException( 'Progresul listei nu a putut fi salvat. Verifică starea actuală.' );
+		}
+		return $this->view( $state, $input );
+	}
+}

@@ -24,6 +24,52 @@ defined( 'ABSPATH' ) || exit;
 			<button type="button" class="button" data-forward>Pagina următoare</button>
 		</div>
 	</section>
+	<section class="schrack-panel" data-exclusion-batch>
+		<h2>Excludere sau reincludere după lista de coduri</h2>
+		<p>Lipește coduri SKU sau coduri Schrack, ori încarcă o listă TXT sau CSV cu o singură coloană, fără antet. Separă codurile prin rânduri noi, virgulă, punct și virgulă sau tab. Limita este de 10.000 de coduri și 1 MB.</p>
+		<form data-list-form>
+			<label for="spe-codes"><strong>Lista de coduri</strong></label>
+			<textarea id="spe-codes" class="large-text code" rows="5" name="codes" spellcheck="false" required></textarea>
+			<div class="spr-controls">
+				<label>Importă lista <input name="file" type="file" accept=".txt,.csv,text/plain,text/csv"></label>
+				<label>Operație
+					<select name="mode">
+						<option value="exclude">Exclude de la actualizarea prețurilor</option>
+						<option value="include">Reinclude în actualizarea prețurilor</option>
+					</select>
+				</label>
+				<button class="button button-primary" type="submit" disabled>Previzualizează lista</button>
+			</div>
+		</form>
+		<p class="description">Previzualizarea nu modifică produsele. Confirmarea schimbă doar excluderea manuală. Prețurile actuale, stocul și cerințele de aprobare individuală rămân neschimbate.</p>
+		<div class="spr-controls">
+			<button class="button" type="button" data-list="refresh">Verifică starea listei</button>
+			<button class="button" type="button" data-list="pause" hidden>Pauză</button>
+			<button class="button" type="button" data-list="resume" hidden>Continuă lista</button>
+			<span role="status" data-list-progress></span>
+		</div>
+		<p role="alert" data-list-error></p>
+		<div data-list-results hidden>
+			<h3 data-list-title></h3>
+			<dl class="spr-counts" data-list-counts></dl>
+			<p data-list-dirty hidden>Lista sau operația diferă de previzualizare. Rulează o previzualizare nouă înainte de confirmare.</p>
+			<div class="spr-controls">
+				<button type="button" class="button button-primary" data-list="apply" disabled>Confirmă modificările</button>
+				<label>Rezultat <select data-list-filter><option value="">Toate pozițiile</option></select></label>
+				<div class="spr-controls spr-pager">
+					<button type="button" class="button" data-list="previous" aria-label="Pagina anterioară din listă">‹</button>
+					<span data-list-page></span>
+					<button type="button" class="button" data-list="next" aria-label="Pagina următoare din listă">›</button>
+				</div>
+			</div>
+			<div class="spr-table">
+				<table class="widefat striped">
+					<thead><tr><th>Nr.</th><th>Cod introdus</th><th>Produs / SKU</th><th>Înainte → după</th><th>Rezultat</th></tr></thead>
+					<tbody></tbody>
+				</table>
+			</div>
+		</div>
+	</section>
 	<section class="schrack-panel">
 		<h2>Verifică prețurile din magazin</h2>
 		<p>Analiza include toate produsele Schrack importate, inclusiv cele fără stoc. Folosește ultima ofertă salvată și baza de preț din catalog (Preț unitar). Cantitatea din ambalaj (VPE) nu stabilește prețul.</p>
