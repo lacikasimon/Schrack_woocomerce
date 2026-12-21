@@ -95,7 +95,8 @@ class Schrack_Price_Sync {
 	public function sync_product( int $product_id ): ?float {
 		$product = wc_get_product( $product_id );
 
-		if ( ! $product instanceof WC_Product || ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack' ) ) ) {
+		if ( ! $product instanceof WC_Product || ! Schrack_Manual_Price::is_supplier_product( $product, array( 'schrack' ) )
+			|| Schrack_Price_Exclusions::excluded( $product_id ) ) {
 			return null;
 		}
 
@@ -116,6 +117,10 @@ class Schrack_Price_Sync {
 			throw new RuntimeException( 'Schrack price response did not contain a parsable price.' );
 		}
 
+		// The initial product object can predate an exclusion made during the SOAP call.
+		if ( Schrack_Price_Exclusions::in_batch( array( $product_id ) ) ) {
+			return null;
+		}
 		return $this->mapper->update_price( $product_id, (float) $result['purchase_price'] );
 	}
 
@@ -139,6 +144,7 @@ class Schrack_Price_Sync {
 		$stopped   = false;
 		$product_skus = array();
 		$skus_by_product_id = $this->mapper->schrack_skus_by_product_ids( $product_ids );
+		$excluded = Schrack_Price_Exclusions::in_batch( $product_ids );
 
 		foreach ( $product_ids as $product_id ) {
 			if ( $this->settings->is_stop_requested() ) {
@@ -146,6 +152,10 @@ class Schrack_Price_Sync {
 				break;
 			}
 
+			if ( isset( $excluded[ $product_id ] ) ) {
+				++$processed;
+				continue;
+			}
 			$sku = $skus_by_product_id[ $product_id ] ?? '';
 
 			if ( '' === $sku ) {
@@ -168,8 +178,13 @@ class Schrack_Price_Sync {
 			try {
 				$result = $this->fetch_prices( array_values( $sku_by_product_id ) );
 				$prices = $result['prices'];
+				$now_excluded = Schrack_Price_Exclusions::in_batch( array_keys( $sku_by_product_id ) );
 
 				foreach ( $sku_by_product_id as $product_id => $sku ) {
+					if ( isset( $now_excluded[ $product_id ] ) ) {
+						++$processed;
+						continue;
+					}
 					$price = $prices[ $sku ] ?? null;
 
 					if ( null === $price ) {

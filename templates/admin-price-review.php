@@ -8,6 +8,22 @@ defined( 'ABSPATH' ) || exit;
 	data-decimals="<?php echo (int) wc_get_price_decimals(); ?>">
 	<h1>Prețuri unitare Schrack</h1>
 	<?php $this->render_tabs( 'units' ); ?>
+	<section class="schrack-panel" data-price-exclusions data-nonce="<?php echo esc_attr( wp_create_nonce( Schrack_Price_Review::ACTION ) ); ?>">
+		<h2>Excluderi manuale de la actualizarea prețurilor</h2>
+		<p>Caută orice produs Schrack, inclusiv cele fără erori. Excluderea oprește actualizarea și corectarea prețului. Stocul se sincronizează în continuare. Reincluderea păstrează regulile de aprobare individuală.</p>
+		<form class="spr-controls" data-exclusion-search>
+			<label>SKU sau denumire <input type="search" name="term" maxlength="100" placeholder="Cod sau nume produs"></label>
+			<button class="button" type="submit">Caută în catalog</button>
+			<button class="button" type="button" data-only>Excluse manual</button>
+		</form>
+		<div role="status" data-notice></div>
+		<div data-products></div>
+		<div class="spr-controls" data-nav hidden>
+			<button type="button" class="button" data-back>Pagina anterioară</button>
+			<span data-index></span>
+			<button type="button" class="button" data-forward>Pagina următoare</button>
+		</div>
+	</section>
 	<section class="schrack-panel">
 		<h2>Verifică prețurile din magazin</h2>
 		<p>Analiza include toate produsele Schrack importate, inclusiv cele fără stoc. Folosește ultima ofertă salvată și baza de preț din catalog (Preț unitar). Cantitatea din ambalaj (VPE) nu stabilește prețul.</p>

@@ -78,6 +78,7 @@ class WC_Product {
 }
 
 require_once __DIR__ . '/../includes/class-schrack-manual-price.php';
+require_once __DIR__ . '/../includes/class-schrack-price-exclusions.php';
 require_once __DIR__ . '/../includes/class-schrack-product-admin-fields.php';
 require_once __DIR__ . '/../includes/class-schrack-product-mapper.php';
 require_once __DIR__ . '/../includes/class-schrack-price-sync.php';
@@ -169,5 +170,15 @@ check_same( 25.0, $mapper->update_price( 4, 1000 ), 'Schrack mapping must not ch
 check_same( 25.0, $mapper->update_price_fast( 4, 1000 ), 'Fast Schrack mapping must not change ERP pricing' );
 check_same( null, $sync->sync_product( 4 ), 'ERP products must not reach the Schrack SOAP client' );
 check_same( $before, $test_meta[4], 'Skipped ERP sync must leave metadata untouched' );
+
+$excluded = new WC_Product( 5, array(
+	'_schrack_item_number' => 'TEST', '_sku' => 'TEST', '_regular_price' => '30', '_price' => '25', '_sale_price' => '25',
+	'_schrack_purchase_price' => '10', Schrack_Price_Exclusions::META => 'yes',
+) );
+$before = $test_meta[5];
+check_same( null, $sync->sync_product( 5 ), 'Excluded product must skip the price request' );
+check_same( 25.0, $mapper->update_price( 5, 400 ), 'Direct mapper must respect exclusion' );
+check_same( 25.0, $mapper->update_price_fast( 5, 400 ), 'Fast mapper must respect exclusion' );
+check_same( $before, $test_meta[5], 'Excluded product retains cost, sale price and metadata' );
 
 echo 'Passed ' . $checks . " price regression checks.\n";

@@ -1511,3 +1511,15 @@
 #schrack-price-review [data-count="approved"],
 #schrack-price-review .spr-approved { color: #00733e; }
 #schrack-price-review .spr-quantity { display: block; width: 100%; max-width: 130px; margin: 4px 0 8px; }
+#schrack-price-review .spe-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 10px 0;
+	border-bottom: 1px solid var(--schrack-border);
+	overflow-wrap: anywhere;
+}
+#schrack-price-review .spe-held { color: #924600; }
+#schrack-price-review [data-only][aria-pressed="true"] { box-shadow: inset 0 0 0 1px currentColor; }
+#schrack-price-review [data-notice] { margin: 8px 0; font-weight: 600; }

@@ -32,3 +32,12 @@
 .schrack-parent-category-field .select2-results__option {
 	white-space: pre-wrap;
 }
+
+#woocommerce-product-data .schrack-price-exclusions {
+	padding: 10px 12px;
+	border-top: 1px solid #eee;
+}
+.schrack-price-exclusions .spe-row { margin: 6px 0; }
+.schrack-price-exclusions .spe-held { color: #924600; }
+.schrack-price-exclusions .spe-row button { margin-top: 6px; }
+.schrack-price-exclusions [hidden] { display: none !important; }

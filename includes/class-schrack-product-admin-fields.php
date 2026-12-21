@@ -18,6 +18,7 @@ class Schrack_Product_Admin_Fields {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'woocommerce_product_options_pricing', array( $this, 'render_supplier_price_field' ) );
 		add_action( 'woocommerce_product_options_pricing', array( $this, 'render_manual_price_field' ), 20 );
+		add_action( 'woocommerce_product_options_pricing', array( $this, 'render_price_exclusion' ), 25 );
 		add_action( 'woocommerce_admin_process_product_object', array( $this, 'save_manual_price' ) );
 		add_action( 'restrict_manage_posts', array( $this, 'render_manual_price_filter' ), 20, 2 );
 		add_action( 'pre_get_posts', array( $this, 'apply_manual_price_filter' ) );
@@ -173,6 +174,25 @@ class Schrack_Product_Admin_Fields {
 				'description'       => __( 'A beszállítói beszerzési ár, automatikusan szinkronizálva. Itt nem szerkeszthető.', 'schrack-woocommerce-sync' ),
 			)
 		);
+	}
+
+	/** Save the price-sync setting independently of unsaved WooCommerce fields. */
+	public function render_price_exclusion(): void {
+		global $post;
+		$row = $post instanceof WP_Post ? Schrack_Price_Exclusions::product( $post->ID ) : null;
+		if ( ! $row ) {
+			return;
+		}
+		wp_enqueue_script( 'schrack-price-exclusions', SCHRACK_WC_SYNC_URL . 'assets/admin-price-exclusions.js', array(), SCHRACK_WC_SYNC_VERSION, true );
+		?>
+		<div class="form-field schrack-price-exclusions" data-price-exclusions
+			data-nonce="<?php echo esc_attr( wp_create_nonce( Schrack_Price_Review::ACTION ) ); ?>"
+			data-product="<?php echo esc_attr( wp_json_encode( $row ) ); ?>">
+			<strong>Actualizarea automată a prețului Schrack</strong>
+			<div data-products></div>
+			<span role="status" data-notice></span>
+		</div>
+		<?php
 	}
 
 	/**

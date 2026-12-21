@@ -210,6 +210,12 @@ Version 0.1.167 places the 13 unusual cable codes and 92 uncertain codes (74 unr
 
 Both automatic price paths still collect supplier quotes. For held products, they save a separate candidate in `_schrack_quote_pending` and leave the published price, current cost, original quote and its sync date intact. An approval saves `_schrack_quote_approved` and retains the individual approval requirement across later imports. Changes to stock are unaffected. Approval rechecks the product, quote, pricing rules, permissions and the preview before saving. It does not accept a replacement price from the browser.
 
+#### Manual exclusion from price sync
+
+In **WooCommerce → Prețuri unitare Schrack → Excluderi manuale de la actualizarea prețurilor**, search by SKU, supplier code or product name and choose **Exclude**. This works without a preview, including products with correct prices. Use **Excluse manual** to see the list and **Reinclude** to remove an exclusion. The same controls are available alongside the pricing fields in the WooCommerce product editor. Confirmation saves the setting immediately, independently of other product edits.
+
+The per-product flag `_schrack_price_sync_excluded` survives catalog imports. Excluded products skip price requests, price writes and repairs. Stock updates continue. Removing the flag leaves the current price unchanged until the next eligible sync. Existing approval requirements and quote records are preserved. Run a fresh preview to review or correct a product again after removing the exclusion.
+
 For supplier-like product pages and technical filtering, use the default detailed XML catalog format. The importer reads the large XML response incrementally, pairs structured property/facet names with their values, promotes categorical values to global WooCommerce attributes, and stores datasheet/CAD/drawing links in a dedicated product document section. Attribute facets are recalculated when the shopper changes category, with an in-facet value search for longer lists.
 
 Frontend unit prices include the imported sales unit directly after the price (for example `301,60 lei / m.`) on product pages, product cards, search results, and cart unit-price rows.

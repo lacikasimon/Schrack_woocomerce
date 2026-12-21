@@ -23,7 +23,7 @@ final class Schrack_Price_Review {
 	 */
 	public function plan( int $id ): ?array {
 		$meta = static fn( string $key ) => get_post_meta( $id, $key, true );
-		if ( ! Schrack_Manual_Price::is_supplier_product( $id, array( 'schrack' ) )
+		if ( Schrack_Price_Exclusions::excluded( $id ) || ! Schrack_Manual_Price::is_supplier_product( $id, array( 'schrack' ) )
 			|| $meta( '_edoc_entity_id' ) || $meta( '_telesystem_item_number' )
 			|| str_starts_with( strtoupper( (string) $meta( '_sku' ) ), 'TS-' ) ) {
 			return null;
@@ -432,6 +432,17 @@ final class Schrack_Price_Review {
 		if ( ! current_user_can( 'manage_woocommerce' ) || ! current_user_can( 'edit_products' ) ) {
 			throw new RuntimeException( 'Nu ai permisiunea de a verifica prețurile.' );
 		}
+		$op = $input['operation'] ?? 'status';
+		if ( 'products' === $op ) {
+			return Schrack_Price_Exclusions::search( $input );
+		}
+		if ( 'product' === $op ) {
+			$product = Schrack_Price_Exclusions::product( absint( $input['product'] ?? 0 ) );
+			if ( ! $product ) {
+				throw new RuntimeException( 'Produsul Schrack nu este disponibil.' );
+			}
+			return array( 'product' => $product );
+		}
 		$lock = 'schrack-price-' . md5( DB_NAME . $wpdb->prefix );
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
 			throw new RuntimeException( 'Un lot este în curs. Verifică din nou starea.' );
@@ -439,7 +450,17 @@ final class Schrack_Price_Review {
 		try {
 			wp_cache_delete( self::ACTION, 'options' );
 			$state = get_option( self::ACTION, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
-			$op    = $input['operation'] ?? 'status';
+			if ( in_array( $op, array( 'exclude', 'include' ), true ) ) {
+				$product = Schrack_Price_Exclusions::change( $input );
+				// A later opt-in must never reactivate a previously offered repair.
+				if ( $product['excluded'] && $state['id'] ) {
+					$this->check( $wpdb->query( $wpdb->prepare(
+						"UPDATE {$this->table} SET status='changed' WHERE product_id=%d AND status IN ('pending','blocked')",
+						$product['id']
+					) ) );
+				}
+				return array( 'product' => $product );
+			}
 			if ( 'status' !== $op ) {
 				if ( ( $input['job'] ?? '' ) !== $state['id'] || (int) ( $input['revision'] ?? -1 ) !== $state['revision'] ) {
 					throw new RuntimeException( 'Starea s-a schimbat. Verifică rezultatele actuale.' );

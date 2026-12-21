@@ -238,4 +238,70 @@ $mapper->upsert( $refresh + array( 'price_unit' => '100' ) );
 $run( 'preview' );
 $finish();
 review_check( 0 === $view['counts']['pending'], 'Second preview is idempotent' );
+
+// Exclusions work independently of the review results and the approval workflow.
+$target = $seed( $prefix . 'PAUSE' );
+wp_update_post( array( 'ID' => $target, 'post_title' => 'Cablu test suspendare' ) );
+$list = static function ( string $term, string $only = 'no' ) use ( $review ): array {
+	return $review->request( array( 'operation' => 'products', 'search' => $term, 'only' => $only ) )['rows'];
+};
+$set = static function ( int $id, string $op ) use ( $review ): array {
+	$product = $review->request( array( 'operation' => 'product', 'product' => $id ) )['product'];
+	return $review->request( array(
+		'operation' => $op, 'product' => $id, 'ticket' => $product['ticket'], 'confirm' => 'yes',
+	) )['product'];
+};
+review_check( $target === $list( 'test suspendare' )[0]['id'] && $correct === $list( $prefix . 'OK' )[0]['id'], 'Find by title or SKU even outside the preview' );
+review_check( ! $list( $prefix . 'ERP' ) && ! $list( $prefix . 'OTHER' ) && ! $list( '%' ), 'Other suppliers and wildcard search' );
+$run( 'preview' );
+$finish();
+review_check( 1 === $view['counts']['pending'], 'Eligible before exclusion' );
+$ticket = $list( $prefix . 'PAUSE' )[0]['ticket'];
+$reject( 'exclude', $target, array( 'ticket' => $ticket ) );
+$reject( 'exclude', $other, array( 'ticket' => $ticket, 'confirm' => 'yes' ) );
+$reject( 'exclude', $correct, array( 'ticket' => $ticket, 'confirm' => 'yes' ) );
+$reject( 'exclude', $target, array( 'ticket' => 'bad', 'confirm' => 'yes' ) );
+$initial = $prices( $target );
+review_check( $set( $target, 'exclude' )['excluded'] && null === $review->plan( $target ), 'Manual exclusion prevents repairs' );
+$reject( 'include', $target, array( 'ticket' => $ticket, 'confirm' => 'yes' ) );
+review_check( array( $target ) === array_column( $list( '', 'yes' ), 'id' ), 'Independent list of excluded products' );
+$mapper->upsert( array( 'sku' => $prefix . 'PAUSE', 'name' => 'Cablu test suspendare', 'price_unit' => '100' ) );
+$mapper->update_price( $target, 2000 );
+$mapper->update_price_fast( $target, 3000 );
+review_check( $initial === $prices( $target ) && ! get_post_meta( $target, Schrack_Price_Approval::PENDING, true ), 'Import and both mapper paths preserve excluded prices without creating approval holds' );
+$fake = new class() extends Schrack_Soap_Client {
+	public array $asked = array();
+	public int $exclude_during_request = 0;
+	public function __construct() {}
+	public function get_item_price( string $sku ): mixed {
+		$this->asked[] = $sku;
+		if ( $this->exclude_during_request ) {
+			update_post_meta( $this->exclude_during_request, Schrack_Price_Exclusions::META, 'yes' );
+		}
+		return array( 'ItemId' => $sku, 'Price' => '1200' );
+	}
+	public function get_item_prices( array $skus ): mixed {
+		$this->asked = array_merge( $this->asked, $skus );
+		return array();
+	}
+};
+$sync = new Schrack_Price_Sync( $settings, new Schrack_Logger( $settings ), $fake, $mapper );
+review_check( null === $sync->sync_product( $target ) && ! $fake->asked, 'Single sync skips excluded product' );
+$sync->sync_batch( 100 );
+review_check( in_array( $prefix . 'OK', $fake->asked, true ) && ! in_array( $prefix . 'PAUSE', $fake->asked, true ), 'Batch skips excluded SKU only' );
+review_check( isset( $mapper->schrack_skus_by_product_ids( array( $target ) )[ $target ] ), 'Stock batch still sees the SKU' );
+$row = $set( $target, 'include' );
+review_check( ! $row['excluded'] && ! $row['reason'] && ! $list( '', 'yes' ) && $initial === $prices( $target ), 'Opt-in does not immediately reprice' );
+$reject( 'one', $target, array( 'confirm' => 'yes' ) );
+$fake->exclude_during_request = $target;
+review_check( null === $sync->sync_product( $target ) && $prices( $target ) === $initial, 'Discard response if excluded while fetching' );
+$fake->exclude_during_request = 0;
+$set( $target, 'include' );
+$sync->sync_product( $target );
+review_check( 21.78 === (float) wc_get_product( $target )->get_price( 'edit' ), 'Next sync reprices the included product' );
+$old_quote = get_post_meta( $cable, Schrack_Price_Approval::PENDING, true );
+$set( $cable, 'exclude' );
+$mapper->update_price_fast( $cable, 2222 );
+review_check( $set( $cable, 'include' )['reason'] && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true ), 'Manual opt-in never clears built-in protection or replaces a pending quote' );
+review_check( 'blocked' === $review->plan( $cable )['status'], 'Approval still required after opt-in' );
 echo "Price review integration checks passed.\n";

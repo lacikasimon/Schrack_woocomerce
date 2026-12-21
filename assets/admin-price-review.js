@@ -275,6 +275,9 @@
 		running = ['preview', 'resume', 'apply'].includes(op);
 		send(op === 'resume' ? 'step' : op, button.dataset.id);
 	});
+	root.addEventListener('schrack-exclusion-changed', () => {
+		if (!busy && !running && view?.state.id) send('status');
+	});
 	document.addEventListener('visibilitychange', () => {
 		if (!document.hidden && !view && !failures) send('status');
 		else schedule();

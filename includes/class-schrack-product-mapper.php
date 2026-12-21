@@ -876,6 +876,10 @@ class Schrack_Product_Mapper {
 	 * update. Never turn conflicting evidence into a default package price.
 	 */
 	private function product_price_unit( int $product_id, float $raw, ?WC_Product $product = null ): ?float {
+		// Check here too, before a direct update can even stage a supplier quote.
+		if ( Schrack_Price_Exclusions::excluded( $product_id ) ) {
+			return null;
+		}
 		$basis = Schrack_Price_Unit::for_product( $product ?? $product_id );
 		if ( Schrack_Price_Approval::defer( $product_id, $basis, $raw ) ) {
 			return null;
