@@ -58,7 +58,9 @@ WC()->cart->add_to_cart( $product->get_id() );
 WC()->cart->calculate_totals();
 $header = ( new Schrack_Header_Renderer() )->cart_total_fragment();
 $check( str_contains( apply_filters( 'woocommerce_order_button_text', 'Trimite comanda' ), 'obligație de plată' ), 'Order button text' );
-$check( wp_strip_all_tags( $header ) === wp_strip_all_tags( WC()->cart->get_total() ), 'Header differs from checkout' );
+// wp_kses_post normalizes numeric currency entities (e.g. &#36; becomes &#036;).
+$visible = static fn( $html ) => html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+$check( $visible( $header ) === $visible( WC()->cart->get_total() ), 'Header differs from checkout' );
 $manager = new Schrack_Return_Manager();
 $form = $manager->render_guest_form( home_url() );
 $check( str_contains( $form, 'Confirmați retragerea' ) && str_contains( $form, 'name="declarant"' )
@@ -135,4 +137,22 @@ $check( $save( array_merge( $settings, array( 'street' => 'Str. Test 42' ) ) )['
 $check( $save( $settings )['success'], 'Restore defaults' );
 wp_set_current_user( 0 );
 $check( ! $save( array_merge( $settings, array( 'street' => 'Invalid', 'store_nonce' => wp_create_nonce( 'schrack_store_details' ) ) ) ) && Schrack_Store_Policies::details()['street'] === $settings['street'], 'Guest settings rejected' );
+remove_filter( 'wp_doing_ajax', '__return_true' );
+foreach ( array( 'privacy' => 'GDPR', 'terms-conditions' => 'facturare', 'contact-2' => 'GENE SYS SECURITY SRL', 'refund-and-returns-policy' => 'retragere' ) as $slug => $word ) {
+	$id = get_page_by_path( $slug )->ID;
+	query_posts( array( 'page_id' => $id ) );
+	$check( str_ends_with( $policies->template( 'original.php' ), '/store-info.php' ) && str_contains( get_the_excerpt( $id ), $word ), 'Public preview missing for ' . $slug );
+	$check( get_post( $id )->post_content === 'stale template' && get_the_title( $product->get_id() ) === 'Test lamp', 'Preview changed stored content or product title' );
+	wp_reset_query();
+}
+$account_id = wc_get_page_id( 'myaccount' );
+$check( $account_id > 0, 'Install the WooCommerce My Account page on the test site' );
+query_posts( array( 'page_id' => $account_id ) );
+$check( 'original.php' === $policies->template( 'original.php' ) && str_contains( get_the_excerpt( $account_id ), 'SysHUB' ), 'Keep native account page with shop excerpt' );
+$banner = '<div data-id="fb436e1"><h2>Găsiți piese pentru mașina dvs.</h2></div><form id="login"></form>';
+$clean = apply_filters( 'elementor/frontend/the_content', $banner );
+$check( ! str_contains( $clean, 'piese pentru' ) && str_contains( $clean, '<form id="login"></form>' ), 'Cached Elementor banner and form' );
+$other = str_replace( 'fb436e1', 'unrelated', $banner );
+$check( apply_filters( 'elementor/frontend/the_content', $other ) === $other, 'Other Elementor containers must stay intact' );
+wp_reset_query();
 echo "Store policies: $count checks passed.\n";

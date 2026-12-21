@@ -16,6 +16,13 @@ final class Schrack_Store_Policies {
 		'returns' => 'Retur și retragere din contract',
 		'contact' => 'Contact',
 	);
+	private const EXCERPTS = array(
+		'terms'   => 'Condițiile de cumpărare de la GENE SYS SECURITY SRL. Informații despre prețuri, facturare, plată, livrare, anulare, garanții și retragere.',
+		'privacy' => 'Cum folosește GENE SYS SECURITY SRL datele personale în magazinul SysHUB, ce cookie-uri utilizăm și cum vă puteți exercita drepturile GDPR.',
+		'returns' => 'Transmiteți online declarația de retragere din contract, inclusiv fără cont. Aflați termenele, pașii pentru retur și condițiile de rambursare.',
+		'contact' => 'Contactați GENE SYS SECURITY SRL pentru informații despre comenzi, livrare, ridicare personală și servicii de montaj.',
+		'account' => 'Accesați contul SysHUB pentru comenzi, facturi, adrese de livrare și retrageri din contract.',
+	);
 	private const DEFAULTS = array(
 		'email'   => 'office@syshub.ro',
 		'street'  => 'Str. Gheorghe Barițiu 86, cod poștal 440135',
@@ -27,12 +34,6 @@ final class Schrack_Store_Policies {
 	public function init(): void {
 		add_filter( 'template_include', array( $this, 'template' ), 100 );
 		add_action( 'template_redirect', array( $this, 'legacy_links' ), 1 );
-		// Exclude only the old Elementor demo banner, not account endpoints or forms.
-		add_filter( 'elementor/frontend/container/should_render', static function ( $show, $element ) {
-			if ( 'fb436e1' !== $element->get_id() || ! function_exists( 'is_account_page' ) || ! is_account_page() || isset( $_GET['elementor-preview'] ) ) { return $show; }
-			$children = wp_json_encode( $element->get_data( 'elements' ), JSON_UNESCAPED_UNICODE );
-			return $show && ! str_contains( (string) $children, 'piese pentru mașina' );
-		}, 10, 2 );
 		add_filter( 'woocommerce_order_button_text', static function ( $label ) {
 			return WC()->cart && WC()->cart->needs_payment() ? 'Comandă cu obligație de plată' : $label;
 		}, 100 );
@@ -111,6 +112,28 @@ final class Schrack_Store_Policies {
 		}
 	}
 
+	/** SiteSEO builds page descriptions from the saved Elementor excerpt, before rendering the body. */
+	private function page_preview( int $page_id, string $key ): void {
+		$title = self::TITLES[ $key ] ?? 'Contul meu';
+		add_filter( 'get_the_excerpt', static function ( $excerpt, $post ) use ( $page_id, $key ) {
+			return $post instanceof WP_Post && $page_id === $post->ID ? self::EXCERPTS[ $key ] : $excerpt;
+		}, 1, 2 );
+		if ( 'account' === $key && is_wc_endpoint_url() ) { return; }
+		add_filter( 'the_title', static function ( $original, $id = 0 ) use ( $page_id, $title ) {
+			return $page_id === $id ? $title : $original;
+		}, 10, 2 );
+	}
+
+	/** Elementor's document cache can bypass the per-container rendering hooks. */
+	public function account_banner( string $html ): string {
+		if ( ! str_contains( $html, 'data-id="fb436e1"' ) ) { return $html; }
+		return str_replace(
+			array( '>Găsiți piese pentru mașina dvs.</h2>', 'Veți găsi piese de schimb pentru mașini electrice, oferte exclusive și informații utile.' ),
+			array( '>Contul dumneavoastră SysHUB</h2>', self::EXCERPTS['account'] ),
+			$html
+		);
+	}
+
 	/** Use a single public view for each policy, including sites without the old demo pages. */
 	public function template( string $template ): string {
 		if ( is_preview() || ( isset( $_GET['elementor-preview'] ) && current_user_can( 'edit_pages' ) ) || is_feed() || is_embed() ) { return $template; }
@@ -119,6 +142,12 @@ final class Schrack_Store_Policies {
 			$page = get_queried_object();
 			if ( $page instanceof WP_Post && ! $page->post_parent && ! $page->post_password && 'publish' === $page->post_status ) {
 				$key = array_search( $page->post_name, self::PAGES, true );
+				if ( $key ) {
+					$this->page_preview( $page->ID, $key );
+				} elseif ( function_exists( 'is_account_page' ) && is_account_page() && $page->ID === wc_get_page_id( 'myaccount' ) ) {
+					$this->page_preview( $page->ID, 'account' );
+					add_filter( 'elementor/frontend/the_content', array( $this, 'account_banner' ) );
+				}
 			}
 		}
 		if ( ( is_front_page() || is_home() ) && isset( $_GET['schrack_info'] ) && is_string( $_GET['schrack_info'] ) ) {
