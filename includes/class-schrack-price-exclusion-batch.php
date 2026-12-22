@@ -4,6 +4,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class Schrack_Price_Exclusion_Batch {
 	private const SCAN_SIZE = 100;
+	private const MAX_ROWS  = 10000;
+	private const MAX_BYTES = 1048576;
 	private const SAVE_SIZE = 20;
 	private const PAGE_SIZE = 25;
 	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
@@ -24,19 +26,96 @@ final class Schrack_Price_Exclusion_Batch {
 		return $result;
 	}
 
+	/** One cell per line, shared by TXT, CSV and restored previews. */
+	private static function encode_code( string $code ): string {
+		// Escape spreadsheet formula prefixes, including the escape marker itself.
+		if ( preg_match( "/^['=+@-]/", $code ) ) {
+			$code = "'" . $code;
+		} elseif ( false === strpbrk( $code, '",;' ) ) {
+			return $code;
+		}
+		return '"' . str_replace( '"', '""', $code ) . '"';
+	}
+
+	private static function parse_codes( string $text ): array {
+		$text  = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
+		$codes = array();
+		foreach ( preg_split( '/[\r\n]+/', $text, self::MAX_ROWS + 1, PREG_SPLIT_NO_EMPTY ) as $line ) {
+			if ( preg_match( '/^"(?:[^"]++|"")*"$/D', $line ) ) {
+				$code = str_replace( '""', '"', substr( $line, 1, -1 ) );
+				$codes[] = preg_match( "/^'['=+@-]/", $code ) ? substr( $code, 1 ) : $code;
+			} else {
+				// Keep accepting simple pasted lists with multiple codes per line.
+				$fields = preg_split( '/[,;\t]+/', $line, self::MAX_ROWS + 1, PREG_SPLIT_NO_EMPTY );
+				array_push( $codes, ...$fields );
+			}
+			if ( count( $codes ) > self::MAX_ROWS ) {
+				throw new RuntimeException( 'Lista depășește 10.000 de poziții. Împarte codurile în mai multe liste.' );
+			}
+		}
+		return $codes;
+	}
+
+	/** Read-only keyset pagination. Never export approval-only holds or the last preview. */
+	public function export( int $after ): array {
+		global $wpdb;
+		$ids = $this->check( $wpdb->get_col( $wpdb->prepare(
+			"SELECT DISTINCT post_id FROM {$wpdb->postmeta}
+			WHERE meta_key=%s AND meta_value='yes' AND post_id>%d
+			ORDER BY post_id LIMIT %d",
+			Schrack_Price_Exclusions::META, $after, self::SCAN_SIZE + 1
+		) ) );
+		$more = count( $ids ) > self::SCAN_SIZE;
+		$ids  = array_slice( $ids, 0, self::SCAN_SIZE );
+		_prime_post_caches( $ids, false, true );
+		$options = array();
+		$lookup  = array();
+		foreach ( $ids as $id ) {
+			$id = (int) $id;
+			$identity = Schrack_Price_Exclusions::identity( $id );
+			if ( ! $identity || ! Schrack_Price_Exclusions::excluded( $id ) ) {
+				continue;
+			}
+			$options[ $id ] = array();
+			foreach ( $identity as $code ) {
+				if ( '' !== $code && strlen( $code ) <= 255 && ! preg_match( '/[\x00-\x1F\x7F]/', $code ) ) {
+					$options[ $id ][] = $code;
+					$lookup[] = $code;
+				}
+			}
+		}
+		// Prefer the WooCommerce SKU. Fall back to an unambiguous supplier code.
+		$matches = $lookup ? $this->matches( array_unique( $lookup ) ) : array();
+		$codes   = array();
+		$skipped = array();
+		foreach ( $options as $id => $choices ) {
+			foreach ( $choices as $code ) {
+				$found = $matches[ strtoupper( $code ) ] ?? array();
+				if ( 1 === count( $found ) && isset( $found[ $id ] ) ) {
+					$codes[] = self::encode_code( $code );
+					continue 2;
+				}
+			}
+			$skipped[] = $id;
+		}
+		return array(
+			'codes'    => $codes,
+			'skipped'  => $skipped,
+			'next'     => $more ? (int) end( $ids ) : 0,
+			'maxRows'  => self::MAX_ROWS,
+			'maxBytes' => self::MAX_BYTES,
+		);
+	}
+
 	/** Preserve punctuation and leading zeros. Never turn malformed input into a different SKU. */
 	private function start( array $input ): array {
 		global $wpdb;
 		$mode = $input['mode'] ?? '';
 		$text = $input['codes'] ?? '';
-		if ( ! in_array( $mode, array( 'exclude', 'include' ), true ) || ! is_string( $text ) || strlen( $text ) > 1048576 ) {
+		if ( ! in_array( $mode, array( 'exclude', 'include' ), true ) || ! is_string( $text ) || strlen( $text ) > self::MAX_BYTES ) {
 			throw new RuntimeException( 'Alege operația și introdu o listă de maximum 1 MB.' );
 		}
-		$text  = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
-		$codes = preg_split( '/[\r\n,;\t]+/', $text, 10001, PREG_SPLIT_NO_EMPTY );
-		if ( count( $codes ) > 10000 ) {
-			throw new RuntimeException( 'Lista depășește 10.000 de poziții. Împarte codurile în mai multe liste.' );
-		}
+		$codes = self::parse_codes( $text );
 		$rows  = array();
 		$seen  = array();
 		foreach ( $codes as $code ) {
@@ -88,9 +167,9 @@ final class Schrack_Price_Exclusion_Batch {
 	}
 
 	/** Exact SKU or supplier code. One product may match both fields. */
-	private function matches( array $rows ): array {
+	private function matches( array $codes ): array {
 		global $wpdb;
-		$codes = array_map( 'strtoupper', array_column( $rows, 'code' ) );
+		$codes = array_map( 'strtoupper', array_values( $codes ) );
 		$slots = implode( ',', array_fill( 0, count( $codes ), '%s' ) );
 		$found = $this->check( $wpdb->get_results( $wpdb->prepare(
 			"SELECT m.post_id, m.meta_value FROM {$wpdb->postmeta} m
@@ -115,7 +194,7 @@ final class Schrack_Price_Exclusion_Batch {
 			$state['id'], $status, $save ? self::SAVE_SIZE : self::SCAN_SIZE
 		) ) );
 		if ( $rows ) {
-			$matches = $this->matches( $rows );
+			$matches = $this->matches( array_column( $rows, 'code' ) );
 			$ids = array();
 			foreach ( $matches as $candidates ) {
 				if ( 1 === count( $candidates ) ) {
@@ -240,9 +319,10 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'bulk_status' === $op ) {
 			$view = $this->view( $state, $input );
 			if ( $state['id'] && 'yes' === ( $input['restore'] ?? '' ) ) {
-				$view['source'] = implode( "\n", $this->check( $wpdb->get_col( $wpdb->prepare(
+				$codes = $this->check( $wpdb->get_col( $wpdb->prepare(
 					"SELECT code FROM {$this->table} WHERE job_id=%s ORDER BY position_no", $state['id']
-				) ) ) );
+				) ) );
+				$view['source'] = implode( "\n", array_map( array( self::class, 'encode_code' ), $codes ) );
 			}
 			return $view;
 		}

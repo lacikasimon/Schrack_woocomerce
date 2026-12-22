@@ -216,6 +216,10 @@ In **WooCommerce → Prețuri unitare Schrack → Excluderi manuale de la actual
 
 The per-product flag `_schrack_price_sync_excluded` survives catalog imports. Excluded products skip price requests, price writes and repairs. Stock updates continue. Removing the flag leaves the current price unchanged until the next eligible sync. Existing approval requirements and quote records are preserved. Run a fresh preview to review or correct a product again after removing the exclusion.
 
+Use **Descarcă TXT** or **Descarcă CSV** to download all manually excluded Schrack products you can edit, across every page and independent of the current search. Automatic holds alone are omitted. Each UTF-8 file contains one code per line without a header. The export prefers the WooCommerce SKU, falls back to a unique supplier code and reports any products without a usable code by ID. Larger exports have separate download links for each part within the import limits.
+
+To restore the exclusions, load the original file in the list panel below, choose **Exclude**, preview and confirm. Use **Reinclude** to remove those manual exclusions. Import each part separately. Keep the original file to preserve leading zeros, quoted codes and spreadsheet-safe text prefixes. Other products retain their current settings.
+
 #### Bulk exclusion or reinclusion by code
 
 1. Open **WooCommerce → Prețuri unitare Schrack → Excludere sau reincludere după lista de coduri**. Paste WooCommerce SKUs or Schrack item numbers, or load a UTF-8 TXT or single-column CSV file without a header. Use plain codes separated by newlines, tabs, commas or semicolons. Each list accepts up to 10,000 entries and 1 MB.

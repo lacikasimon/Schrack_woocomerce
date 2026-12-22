@@ -16,6 +16,12 @@ defined( 'ABSPATH' ) || exit;
 			<button class="button" type="submit">Caută în catalog</button>
 			<button class="button" type="button" data-only>Excluse manual</button>
 		</form>
+		<div class="spr-controls">
+			<button class="button" type="button" data-export="txt">Descarcă TXT</button>
+			<button class="button" type="button" data-export="csv">Descarcă CSV</button>
+			<span class="description">Toate excluderile manuale, indiferent de căutare sau pagină. Un cod pe rând, fără antet, pentru reimport.</span>
+		</div>
+		<div data-downloads hidden></div>
 		<div role="status" data-notice></div>
 		<div data-products></div>
 		<div class="spr-controls" data-nav hidden>

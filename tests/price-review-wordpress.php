@@ -394,4 +394,73 @@ while ( 'apply' === $batch['state']['phase'] ) {
 	$bulk( 'step' );
 }
 review_check( 28 === $batch['counts']['saved'] && ! $list( '', 'yes' ), 'All test exclusions released' );
+
+// The export only contains editable manual exclusions, including all pages.
+$export = static function ( int $cursor = 0 ) use ( $review ): array {
+	return $review->request( array( 'operation' => 'export_exclusions', 'after' => $cursor, 'search' => 'ignored-filter', 'page' => 999 ) );
+};
+review_check( ! $export()['codes'], 'An approval hold alone is not a manual exclusion' );
+wp_set_current_user( 0 );
+$denied = false;
+try {
+	$export();
+} catch ( RuntimeException $error ) {
+	$denied = true;
+}
+wp_set_current_user( $user );
+review_check( $denied, 'Export requires manager permissions' );
+
+$flag = array( Schrack_Price_Exclusions::META => 'yes' );
+foreach ( array( $other, $ts ) as $id ) {
+	update_post_meta( $id, Schrack_Price_Exclusions::META, 'yes' );
+}
+$set( $cable, 'exclude' );
+$before_export = $prices( $cable );
+$seed( 'EXPORT-COLLISION', $flag + array( '_schrack_item_number' => 'SUPPLIER-SAFE' ) );
+$seed( 'UNRELATED-ALIAS', array( '_schrack_item_number' => 'EXPORT-COLLISION' ) );
+$seed( '', $flag + array( '_schrack_item_number' => '00000007' ) );
+$ambiguous = $seed( '', $flag + array( '_schrack_item_number' => 'SHARED-CODE' ) );
+$special = array( '00000123', 'SKU;TWO', 'SKU,THREE', 'A"B', '=FOUR', '+FIVE', '@SIX', '-SEVEN', "'EIGHT" );
+foreach ( $special as $code ) {
+	$seed( $code, $flag );
+}
+for ( $i = 1; $i <= 102; ++$i ) {
+	$seed( sprintf( 'EXPORT-%03d', $i ), $flag );
+}
+$first_part = $export();
+review_check( $first_part['next'] > 0, 'More than one export page' );
+$last_part = $export( $first_part['next'] );
+$lines = array_merge( $first_part['codes'], $last_part['codes'] );
+review_check( 0 === $last_part['next'] && array( $ambiguous ) === array_merge( $first_part['skipped'], $last_part['skipped'] ), 'Ambiguous supplier fallback reported' );
+review_check( 114 === count( $lines ) && $lines === array_unique( $lines ) && 'EXPORT-102' === end( $lines ), 'All manual exclusions exported exactly once' );
+foreach ( array( '00000123', '00000007', 'SUPPLIER-SAFE', 'XC150512--', '"SKU;TWO"', '"SKU,THREE"', '"A""B"', '"\'=FOUR"' ) as $code ) {
+	review_check( in_array( $code, $lines, true ), 'Exported cell ' . $code );
+}
+review_check( ! array_filter( $lines, static fn( $line ) => preg_match( '/^[=+@-]/', $line ) ), 'No spreadsheet formulas' );
+$current_job = $batch['state'];
+$bulk( 'status' );
+review_check( $current_job === $batch['state'] && $before_export === $prices( $cable ), 'Export never replaces a preview or changes prices' );
+foreach ( array( "\n", "\r\n" ) as $separator ) {
+	$bulk( 'preview', array( 'mode' => 'include', 'codes' => implode( $separator, $lines ) . $separator ) );
+	while ( 'scan' === $batch['state']['phase'] ) {
+		$bulk( 'step' );
+	}
+	$bulk( 'status', array( 'restore' => 'yes' ) );
+	review_check( count( $lines ) === $batch['counts']['pending'] && $batch['source'] === implode( "\n", $lines ), 'Every TXT and CSV cell survives preview and restore' );
+}
+review_check( Schrack_Price_Exclusions::excluded( $cable ) && $before_export === $prices( $cable ), 'Reimport preview is read only' );
+foreach ( array( 'include', 'exclude' ) as $direction ) {
+	if ( 'exclude' === $direction ) {
+		$bulk( 'preview', array( 'mode' => 'exclude', 'codes' => implode( "\n", $lines ) ) );
+		while ( 'scan' === $batch['state']['phase'] ) {
+			$bulk( 'step' );
+		}
+	}
+	$bulk( 'apply', array( 'mode' => $direction, 'confirm' => 'yes' ) );
+	while ( 'apply' === $batch['state']['phase'] ) {
+		$bulk( 'step' );
+	}
+	review_check( count( $lines ) === $batch['counts']['saved'] && $before_export === $prices( $cable ), 'Apply exported list without changing prices' );
+}
+review_check( $first_part === $export() && $last_part === $export( $first_part['next'] ), 'Reapplying the exported list restores the original manual exclusions' );
 echo "Price review integration checks passed.\n";

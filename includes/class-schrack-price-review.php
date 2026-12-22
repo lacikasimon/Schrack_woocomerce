@@ -449,6 +449,9 @@ final class Schrack_Price_Review {
 		if ( 'products' === $op ) {
 			return Schrack_Price_Exclusions::search( $input );
 		}
+		if ( 'export_exclusions' === $op ) {
+			return ( new Schrack_Price_Exclusion_Batch() )->export( absint( $input['after'] ?? 0 ) );
+		}
 		if ( 'product' === $op ) {
 			$product = Schrack_Price_Exclusions::product( absint( $input['product'] ?? 0 ) );
 			if ( ! $product ) {

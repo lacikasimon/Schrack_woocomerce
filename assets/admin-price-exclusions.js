@@ -132,7 +132,77 @@
 		list.append(row(editor));
 		return;
 	}
+	const downloads = get('[data-downloads]');
+	let generation = 0;
+	function clearDownloads() {
+		generation++;
+		downloads.querySelectorAll('a').forEach(link => URL.revokeObjectURL(link.href));
+		downloads.replaceChildren();
+		downloads.hidden = true;
+	}
+
+	async function exportList(format) {
+		clearDownloads();
+		const version = generation;
+		const csv = format === 'csv';
+		const encoder = new TextEncoder();
+		const parts = [];
+		const skipped = [];
+		let after = 0, count = 0, lines = [], bytes = 0;
+		do {
+			if (document.hidden) {
+				await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
+			}
+			const page = await request('export_exclusions', { after });
+			if (version !== generation) throw new Error('Lista s-a modificat. Reia exportul.');
+			for (const code of page.codes) {
+				const line = code + (csv ? '\r\n' : '\n');
+				const size = encoder.encode(line).length;
+				if (lines.length >= page.maxRows || bytes + size > page.maxBytes) {
+					parts.push(lines);
+					lines = [];
+					bytes = 0;
+				}
+				lines.push(line);
+				bytes += size;
+				count++;
+			}
+			skipped.push(...page.skipped);
+			after = page.next;
+			notice.textContent = 'Se exportă lista… ' + count + ' coduri';
+		} while (after);
+		if (lines.length) parts.push(lines);
+
+		const date = new Date().toISOString().slice(0, 10);
+		parts.forEach((lines, index) => {
+			const blob = new Blob(lines, { type: (csv ? 'text/csv' : 'text/plain') + ';charset=utf-8' });
+			const link = document.createElement('a');
+			const suffix = parts.length > 1 ? '-' + (index + 1) : '';
+			link.download = 'schrack-excluse-manual-' + date + suffix + '.' + format;
+			link.href = URL.createObjectURL(blob);
+			link.textContent = link.download + ' (' + lines.length + ')';
+			downloads.append(link, document.createElement('br'));
+		});
+		downloads.hidden = !parts.length;
+		get('[data-recheck]').hidden = true;
+		notice.textContent = count ? 'Coduri exportate: ' + count + '.' : 'Nu există excluderi manuale de exportat.';
+		if (parts.length === 1) downloads.querySelector('a').click();
+		if (parts.length > 1) notice.textContent += ' Descarcă și reimportă separat fiecare fișier pentru a respecta limitele listei.';
+		if (skipped.length) {
+			notice.textContent += ' Produse omise fără cod unic valid: ' + skipped.length + '.';
+			const details = document.createElement('details');
+			const summary = document.createElement('summary');
+			summary.textContent = 'Vezi ID-urile produselor omise';
+			details.append(summary, document.createTextNode(skipped.map(id => '#' + id).join(', ')));
+			downloads.append(details);
+			downloads.hidden = false;
+		}
+	}
+	root.querySelectorAll('[data-export]').forEach(button => {
+		button.addEventListener('click', () => run(() => exportList(button.dataset.export)));
+	});
 	root.closest('#schrack-price-review').addEventListener('schrack-exclusion-changed', event => {
+		clearDownloads();
 		if (event.target !== root && !busy && (list.children.length || only)) run(() => load(page, only, search));
 	});
 	form.addEventListener('submit', event => {

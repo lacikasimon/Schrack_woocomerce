@@ -27,7 +27,8 @@ final class Schrack_Price_Exclusions {
 		return array_fill_keys( $excluded, true );
 	}
 
-	public static function product( int $id ): ?array {
+	/** Use identical supplier and edit permissions for search, changes and export. */
+	public static function identity( int $id ): ?array {
 		if ( $id < 1 || 'product' !== get_post_type( $id ) || in_array( get_post_status( $id ), array( 'trash', 'auto-draft' ), true )
 			|| ! current_user_can( 'manage_woocommerce' ) || ! current_user_can( 'edit_products' ) || ! current_user_can( 'edit_post', $id )
 			|| ! Schrack_Manual_Price::is_supplier_product( $id, array( 'schrack' ) )
@@ -38,12 +39,22 @@ final class Schrack_Price_Exclusions {
 		if ( str_starts_with( strtoupper( $sku ), 'TS-' ) ) {
 			return null;
 		}
-		$item     = trim( (string) get_post_meta( $id, '_schrack_item_number', true ) );
+		$item = trim( (string) get_post_meta( $id, '_schrack_item_number', true ) );
+		return array( 'sku' => $sku, 'item' => $item );
+	}
+
+	public static function product( int $id ): ?array {
+		$identity = self::identity( $id );
+		if ( ! $identity ) {
+			return null;
+		}
+		$sku      = $identity['sku'];
+		$item     = $identity['item'];
 		$basis    = Schrack_Price_Unit::for_product( $id );
 		$excluded = self::excluded( $id );
 		return array(
 			'id'       => $id,
-			'sku'      => $sku ?: $item,
+			'sku'      => '' !== $sku ? $sku : $item,
 			'item'     => $item,
 			'name'     => (string) get_post_field( 'post_title', $id, 'raw' ),
 			'excluded' => $excluded,
