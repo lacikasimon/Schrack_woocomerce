@@ -347,7 +347,7 @@ final class Schrack_Price_Review {
 		}
 	}
 
-	private function check_imports(): void {
+	public static function check_imports(): void {
 		if ( Schrack_Attribute_Merge_Job::blocks_imports() || in_array( get_option( Schrack_Product_Importer::STATUS_OPTION, array() )['state'] ?? '', array( 'queued', 'running', 'finalizing' ), true ) ) {
 			throw new RuntimeException( 'Așteaptă finalizarea importului sau a unificării atributelor.' );
 		}
@@ -355,7 +355,7 @@ final class Schrack_Price_Review {
 
 	private function apply( array &$state, int $only ): void {
 		global $wpdb;
-		$this->check_imports();
+		self::check_imports();
 		$filter = $only ? $wpdb->prepare( 'AND product_id=%d', $only ) : '';
 		$batch  = $wpdb->get_results( $wpdb->prepare(
 			"SELECT product_id,details FROM {$this->table} WHERE status='pending' {$filter} ORDER BY product_id LIMIT %d", self::APPLY_LIMIT
@@ -402,17 +402,67 @@ final class Schrack_Price_Review {
 		return $plan;
 	}
 
-	private function approve( int $id, array $input ): void {
+	/** Only a blocked offer with an established price unit can be approved from a code list. */
+	private function list_offer( int $id ): ?array {
+		$product = Schrack_Price_Exclusions::product( $id );
+		if ( ! $product ) {
+			return null;
+		}
+		unset( $product['ticket'] );
+		$product['current']  = (string) get_post_meta( $id, '_price', true );
+		$product['currency'] = get_woocommerce_currency();
+		$product['new']      = null;
+		if ( $product['excluded'] ) {
+			$product['reason'] = 'Exclus manual. Reincluderea se face separat.';
+			return $product;
+		}
+		if ( '' === $product['reason'] ) {
+			$product['reason'] = 'Produsul nu are o excludere automată.';
+			return $product;
+		}
+		$plan = $this->plan( $id );
+		if ( ! in_array( $plan['status'] ?? '', array( 'blocked', 'approved' ), true ) ) {
+			return $product;
+		}
+		$product['reason']  = $plan['reason'];
+		$product['raw']     = $plan['raw'];
+		$product['unit']    = $plan['unit'];
+		$product['measure'] = $plan['measure'];
+		if ( empty( $plan['can_sign'] ) ) {
+			return $product;
+		}
+		if ( null === $plan['unit'] ) {
+			$product['reason'] .= ' Confirmă cantitatea prin aprobarea individuală.';
+		} elseif ( ! Schrack_Price_Unit::positive( $plan['new'] ) || ! is_finite( $plan['new_cost'] ) ) {
+			$product['reason'] .= ' Prețul calculat nu este valid.';
+		} else {
+			$product['new']  = $plan['new'];
+			$product['plan'] = $plan;
+		}
+		return $product;
+	}
+
+	/** The optional snapshot comes only from the manager's saved list, never from POST. */
+	private function approve( int $id, array $input, ?string $snapshot = null ): bool {
 		global $wpdb;
-		$this->check_imports();
+		self::check_imports();
 		$this->check( $wpdb->query( 'START TRANSACTION' ) );
 		try {
 			$this->check( $wpdb->query( $wpdb->prepare( "SELECT meta_id FROM {$wpdb->postmeta} WHERE post_id=%d FOR UPDATE", $id ) ) );
 			clean_post_cache( $id );
 			wp_cache_delete( $id, 'post_meta' );
-			$plan = $this->inspect_offer( $id, $input );
-			if ( ! is_string( $input['ticket'] ?? null ) || ! hash_equals( $plan['ticket'], $input['ticket'] ) ) {
-				throw new RuntimeException( 'Verifică oferta și confirmă prețul calculat înainte de aprobare.' );
+			if ( null !== $snapshot ) {
+				$product = $this->list_offer( $id );
+				if ( empty( $product['plan'] ) || $snapshot !== wp_json_encode( $product, JSON_THROW_ON_ERROR ) ) {
+					$this->check( $wpdb->query( 'ROLLBACK' ) );
+					return false;
+				}
+				$plan = $product['plan'];
+			} else {
+				$plan = $this->inspect_offer( $id, $input );
+				if ( ! is_string( $input['ticket'] ?? null ) || ! hash_equals( $plan['ticket'], $input['ticket'] ) ) {
+					throw new RuntimeException( 'Verifică oferta și confirmă prețul calculat înainte de aprobare.' );
+				}
 			}
 			$approval = array(
 				'sku'     => $plan['sku'],
@@ -428,11 +478,15 @@ final class Schrack_Price_Review {
 			if ( 'approved' !== ( $saved['status'] ?? '' ) ) {
 				throw new RuntimeException( 'Prețul aprobat nu a putut fi confirmat.' );
 			}
-			$this->check( $wpdb->update( $this->table, array(
-				'status'  => 'approved',
-				'details' => wp_json_encode( $saved, JSON_THROW_ON_ERROR ),
-			), array( 'product_id' => $id ) ) );
+			// A list preview can precede the very first full catalog scan.
+			if ( ! empty( get_option( self::ACTION, array() )['id'] ) ) {
+				$this->check( $wpdb->update( $this->table, array(
+					'status'  => 'approved',
+					'details' => wp_json_encode( $saved, JSON_THROW_ON_ERROR ),
+				), array( 'product_id' => $id ) ) );
+			}
 			$this->check( $wpdb->query( 'COMMIT' ) );
+			return true;
 		} catch ( Throwable $error ) {
 			$wpdb->query( 'ROLLBACK' );
 			clean_post_cache( $id );
@@ -523,7 +577,10 @@ final class Schrack_Price_Review {
 				return array( 'product' => $this->change_exclusion( $input ) );
 			}
 			if ( in_array( $op, array( 'bulk_status', 'bulk_preview', 'bulk_step', 'bulk_apply' ), true ) ) {
-				return ( new Schrack_Price_Exclusion_Batch() )->request( $input, $this->change_exclusion(...) );
+				return ( new Schrack_Price_Exclusion_Batch() )->request(
+					$input, $this->change_exclusion(...), $this->list_offer(...),
+					fn( int $id, string $snapshot ): bool => $this->approve( $id, array(), $snapshot )
+				);
 			}
 			$state = get_option( self::ACTION, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 			if ( 'status' !== $op ) {

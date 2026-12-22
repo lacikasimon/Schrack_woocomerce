@@ -516,4 +516,84 @@ foreach ( array( 'EXPORT-102', $prefix . 'MANUAL', $prefix . 'OK', $prefix . 'ER
 	review_check( ! isset( $report[ $omitted ] ), 'Automatic export must omit ' . $omitted );
 }
 review_check( $preview === $review->request( array() ) && $before_export === $prices( $cable ) && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true ), 'Report preserves preview, prices and quotes' );
+
+// Approvals use only the saved offer and never change manual exclusion flags.
+$preview_offers = static function ( string $codes ) use ( $bulk, &$batch ): void {
+	$bulk( 'preview', array( 'mode' => 'approve', 'codes' => $codes ) );
+	while ( 'scan' === $batch['state']['phase'] ) {
+		$bulk( 'step' );
+	}
+};
+$confirm_offers = array( 'mode' => 'approve', 'confirm' => 'yes' );
+$candidate = $seed( 'XC01140106' );
+$mapper->update_price_fast( $candidate, 1200 );
+$initial_candidate = get_post_meta( $candidate );
+$csv = "\xEF\xBB\xBF" . $page1['header'] . "\r\nXC01140106,0.01,HSKF423HB1\r\n" . implode( "\r\n", $page2['lines'] );
+$bad_list( 'preview', array( 'mode' => 'exclude', 'codes' => $csv ) );
+$bad_list( 'preview', array( 'mode' => 'approve', 'codes' => $page1['header'] . "\nXC01140106,10" ) );
+$preview_offers( "\"SKU\";\"Preț actual (RON)\";\"Motivul excluderii\"\nXC01140106;0,01;HSKF423HB1" );
+review_check( 1 === $batch['state']['total'] && '21.78' === $batch['rows'][0]['product']['new'], 'Spreadsheet CSV cannot provide a replacement price or extra product' );
+$preview_offers( $csv );
+review_check( 1 + count( $page2['lines'] ) === $batch['state']['total'] && ! in_array( 'HSKF423HB1', array_column( $batch['rows'], 'code' ), true )
+	&& in_array( '=TEST,"CSV"', array_column( $batch['rows'], 'code' ), true ), 'Report reads only SKU, preserving protected cells' );
+$preview_offers( "xc01140106\nXC01140106\nXC150512--\nXC020304--\nXC01140103\n{$prefix}NO-UNIT\n{$prefix}CONFLICT\n{$prefix}OK\nSHARED-CODE\n{$prefix}ERP\nNOT-FOUND" );
+$first_offer = $batch['rows'][0]['product'];
+review_check( 'ready' === $batch['state']['phase'] && 1 === $batch['counts']['pending'] && 1 === $batch['counts']['duplicate']
+	&& 6 === $batch['counts']['ineligible'] && 1 === $batch['counts']['ambiguous'] && 1 === $batch['counts']['restricted']
+	&& 1 === $batch['counts']['missing'], 'Only eligible, uniquely matched automatic holds can be approved' );
+review_check( 11505.29 === (float) $first_offer['current'] && '21.78' === $first_offer['new'] && 'RON' === $first_offer['currency']
+	&& 1200 === $first_offer['raw'] && 100 === $first_offer['unit'] && ! isset( $first_offer['plan'] ), 'Exact selling prices and quote visible, server snapshot private' );
+review_check( '29.99' === $batch['rows'][4]['product']['current'] && null === $batch['rows'][4]['product']['new']
+	&& str_contains( $batch['rows'][5]['product']['reason'], 'individuală' ), 'Sale price and missing unit retained for review' );
+review_check( $initial_candidate === get_post_meta( $candidate ) && $preview === $review->request( array() ), 'List preview is independent and read only' );
+$bad_list( 'apply', array( 'mode' => 'approve' ) );
+$bad_list( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
+$bad_list( 'apply', array( 'revision' => 0 ) + $confirm_offers );
+$bad_list( 'step' );
+wp_set_current_user( $second_user );
+$bad_list( 'apply', $confirm_offers );
+wp_set_current_user( $user );
+$import_state = get_option( Schrack_Product_Importer::STATUS_OPTION, array() );
+update_option( Schrack_Product_Importer::STATUS_OPTION, array( 'state' => 'running' ) );
+$bad_list( 'apply', $confirm_offers );
+update_option( Schrack_Product_Importer::STATUS_OPTION, $import_state );
+review_check( $initial_candidate === get_post_meta( $candidate ), 'Rejected requests do not touch prices or proposals' );
+$bulk( 'apply', $confirm_offers + array( 'filter' => 'missing', 'product' => $cable, 'unit' => '1', 'new' => '0.01', 'codes' => 'XC150512--' ) );
+$signed = get_post_meta( $candidate, Schrack_Price_Approval::APPROVED, true );
+review_check( 1 === $batch['counts']['saved'] && 'done' === $batch['state']['phase'] && 'approved' === $review->plan( $candidate )['status']
+	&& $user === $signed['user'] && 100.0 === $signed['unit'] && 1200.0 === $signed['raw'] && '21.78' === $signed['price']
+	&& 12.0 === (float) get_post_meta( $candidate, '_schrack_purchase_price', true ) && ! get_post_meta( $candidate, Schrack_Price_Approval::PENDING, true ), 'Approval uses server quote, basis, current user and normalized cost' );
+review_check( $before_export === $prices( $cable ) && Schrack_Price_Exclusions::excluded( $cable ) && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true ), 'Manual exclusion wins over automatic approval' );
+$bad_list( 'apply', $confirm_offers );
+$preview_offers( 'XC01140106' );
+review_check( 1 === $batch['counts']['ineligible'], 'Already approved offer cannot be approved twice' );
+$mapper->update_price_fast( $candidate, 1500 );
+review_check( 'blocked' === $review->plan( $candidate )['status'] && 21.78 === (float) get_post_meta( $candidate, '_price', true ), 'Approval never removes future price protection' );
+
+$pending_codes = array();
+$pending_ids = array();
+for ( $i = 0; $i < 29; ++$i ) {
+	$code = sprintf( 'BULK-OFFER-%02d', $i );
+	$pending_codes[] = $code;
+	$pending_ids[] = $seed( $code, array( Schrack_Price_Approval::PENDING => array(
+		'sku' => $code, 'raw' => 1500.0, 'unit' => 100.0, 'measure' => 'm.', 'received' => '2026-12-01 10:11:12',
+	) ) );
+}
+$preview_offers( implode( "\n", $pending_codes ) );
+review_check( 29 === $batch['counts']['pending'] && 2 === $batch['pages'], 'Multi-page approval preview' );
+$mapper->update_price_fast( $pending_ids[0], 1700 );
+update_post_meta( $pending_ids[1], '_price', '30.00' );
+$set( $pending_ids[2], 'exclude' );
+update_post_meta( $pending_ids[3], '_schrack_price_unit', '10' );
+$bulk( 'apply', $confirm_offers );
+review_check( 'apply' === $batch['state']['phase'] && 4 === $batch['counts']['stale'] && $batch['counts']['saved'] <= 16, 'Changed quote, current price, opt-out and basis skipped in bounded approval' );
+$bulk( 'status', array( 'restore' => 'yes', 'page' => 2 ) );
+review_check( implode( "\n", $pending_codes ) === $batch['source'] && 'approve' === $batch['state']['mode'], 'Restore suspended approval' );
+while ( 'apply' === $batch['state']['phase'] ) {
+	$bulk( 'step' );
+}
+review_check( 25 === $batch['counts']['saved'] && ! $batch['counts']['failed'] && 4 === $batch['counts']['stale'], 'Resume approves only remaining unchanged offers' );
+foreach ( $pending_ids as $index => $id ) {
+	review_check( ( $index >= 4 ) === (bool) get_post_meta( $id, Schrack_Price_Approval::APPROVED, true ), 'Correct approval for product ' . $id );
+}
 echo "Price review integration checks passed.\n";

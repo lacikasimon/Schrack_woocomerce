@@ -35,13 +35,13 @@ defined( 'ABSPATH' ) || exit;
 		<p>Raportul include toate produsele Schrack pentru care actualizarea este blocată automat, inclusiv cele excluse și manual. Se verifică întregul catalog, fără a înlocui previzualizarea.</p>
 		<div class="spr-controls">
 			<button class="button" type="button" data-export-automatic>Descarcă CSV cu excluderile automate</button>
-			<span class="description">SKU, preț actual de vânzare (inclusiv promoțiile active) și motivul excluderii. Raportul nu este o listă pentru reimport.</span>
+			<span class="description">SKU, preț actual de vânzare și motivul excluderii. Poți încărca raportul mai jos pentru aprobarea ofertelor. Se folosește doar coloana SKU.</span>
 		</div>
 		<div role="status" data-report-status></div>
 		<a data-report-file hidden></a>
 	</section>
 	<section class="schrack-panel" data-exclusion-batch>
-		<h2>Excludere sau reincludere după lista de coduri</h2>
+		<h2>Excludere, reincludere sau aprobare după lista de coduri</h2>
 		<p>Lipește coduri SKU sau coduri Schrack, ori încarcă o listă TXT sau CSV cu o singură coloană, fără antet. Separă codurile prin rânduri noi, virgulă, punct și virgulă sau tab. Limita este de 10.000 de coduri și 1 MB.</p>
 		<form data-list-form>
 			<label for="spe-codes"><strong>Lista de coduri</strong></label>
@@ -52,12 +52,18 @@ defined( 'ABSPATH' ) || exit;
 					<select name="mode">
 						<option value="exclude">Exclude de la actualizarea prețurilor</option>
 						<option value="include">Reinclude în actualizarea prețurilor</option>
+						<option value="approve">Aprobă ofertele blocate automat</option>
 					</select>
 				</label>
 				<button class="button button-primary" type="submit" disabled>Previzualizează lista</button>
 			</div>
 		</form>
-		<p class="description">Previzualizarea nu modifică produsele. Confirmarea schimbă doar excluderea manuală. Prețurile actuale, stocul și cerințele de aprobare individuală rămân neschimbate.</p>
+		<p class="description" data-manual-help>Previzualizarea nu modifică produsele. Excluderea și reincluderea schimbă doar excluderea manuală. Prețurile, stocul și cerințele de aprobare rămân neschimbate.</p>
+		<div class="spr-approval" data-approval-help hidden>
+			<strong>Aprobarea va modifica prețurile de vânzare și costurile produselor eligibile.</strong>
+			<p>Poți folosi și raportul CSV al excluderilor automate. Se citesc doar codurile. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și prețul propus pe toate paginile.</p>
+			<p>Produsele excluse manual, prețurile protejate și ofertele fără o cantitate verificabilă sunt omise. Pentru cantități lipsă folosește aprobarea individuală. O ofertă nouă va necesita o nouă aprobare.</p>
+		</div>
 		<div class="spr-controls">
 			<button class="button" type="button" data-list="refresh">Verifică starea listei</button>
 			<button class="button" type="button" data-list="pause" hidden>Pauză</button>
@@ -80,7 +86,14 @@ defined( 'ABSPATH' ) || exit;
 			</div>
 			<div class="spr-table">
 				<table class="widefat striped">
-					<thead><tr><th>Nr.</th><th>Cod introdus</th><th>Produs / SKU</th><th>Înainte → după</th><th>Rezultat</th></tr></thead>
+					<thead><tr>
+						<th>Nr.</th><th>Cod introdus</th><th>Produs / SKU</th>
+						<th data-manual-column>Înainte → după</th>
+						<th data-offer-column hidden>Ofertă / cantitate</th>
+						<th data-offer-column data-current-price hidden>Preț actual</th>
+						<th data-offer-column hidden>Preț nou propus</th>
+						<th>Rezultat</th>
+					</tr></thead>
 					<tbody></tbody>
 				</table>
 			</div>

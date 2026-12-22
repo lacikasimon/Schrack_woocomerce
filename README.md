@@ -216,7 +216,15 @@ Both automatic price paths still collect supplier quotes. For held products, the
 
 In **WooCommerce → Prețuri unitare Schrack → Excluderi automate de la actualizarea prețurilor**, choose **Descarcă CSV cu excluderile automate**. Keep the tab visible while the report scans the catalog in batches of 200. It checks all editable Schrack products regardless of the current search or preview. The export leaves products, approvals and saved previews unchanged.
 
-The UTF-8 CSV contains the WooCommerce SKU (or supplier code, then `#` and the product ID if both codes are missing), the current selling price in the store currency and the automatic exclusion reason. Active sale prices and zero prices are preserved. Missing prices stay blank. The report includes missing or conflicting price units and products requiring individual approval, even after an offer has been approved. Products with both types of exclusion appear in both exports. Use the separate single-column manual export for reimport.
+The UTF-8 CSV contains the WooCommerce SKU (or supplier code, then `#` and the product ID if both codes are missing), the current selling price in the store currency and the automatic exclusion reason. Active sale prices and zero prices are preserved. Missing prices stay blank. The report includes missing or conflicting price units and products requiring approval, even after an offer has been approved. Products with both types of exclusion appear in both exports. Use the separate single-column manual export to restore manual exclusions.
+
+#### Approving held offers by SKU
+
+1. In **WooCommerce → Prețuri unitare Schrack → Excludere, reincludere sau aprobare după lista de coduri**, select **Aprobă ofertele blocate automat**. Paste codes, upload a single-column TXT/CSV, or load the automatic exclusion CSV with its original header. Only its SKU column is used. Keep the list within 10,000 entries and 1 MB.
+2. Select **Previzualizează lista**. Review the saved quote, quantity, current selling price and proposed selling price on each page. Increases are marked **Creștere**. This read-only preview works without a catalog scan. A new list replaces your previous list preview.
+3. Use **Aprobă prețurile** and confirm to update the cost and selling price of all eligible products across all pages, including filtered-out rows. Edit the input and preview again to narrow the list. Approval records the manager and time for each offer. It leaves future offers subject to approval.
+
+Only uniquely matched, editable Schrack products with an eligible held quote and a verified price unit can be approved. Manual exclusions, protected prices, promotions, conflicting data and previously approved offers are skipped. Verify missing quantities with Schrack and use individual approval. Saving checks each quote, current price, unit, permissions and calculated price again. Changed rows are skipped. The list supports the same pause and resume controls as manual exclusions.
 
 #### Manual exclusion from price sync
 
@@ -230,7 +238,7 @@ To restore the exclusions, load the original file in the list panel below, choos
 
 #### Bulk exclusion or reinclusion by code
 
-1. Open **WooCommerce → Prețuri unitare Schrack → Excludere sau reincludere după lista de coduri**. Paste WooCommerce SKUs or Schrack item numbers, or load a UTF-8 TXT or single-column CSV file without a header. Use plain codes separated by newlines, tabs, commas or semicolons. Each list accepts up to 10,000 entries and 1 MB.
+1. Open **WooCommerce → Prețuri unitare Schrack → Excludere, reincludere sau aprobare după lista de coduri**. Paste WooCommerce SKUs or Schrack item numbers, or load a UTF-8 TXT or single-column CSV file without a header. Use plain codes separated by newlines, tabs, commas or semicolons. Each list accepts up to 10,000 entries and 1 MB.
 2. Choose **Exclude** or **Reinclude**, then **Previzualizează lista**. Review the current and proposed states and any supplier holds. Matching uses the entire code, ignores letter case for ASCII codes and preserves punctuation and leading zeros. Each product is counted once even if both its codes are listed. Missing, ambiguous, inaccessible or unrelated products and products already in the requested state are skipped.
 3. Confirm the count of eligible products across all pages. Filters only change the display. Changes to the input or direction require another preview. Saving rechecks each match, permission, current exclusion and approval requirement. Changed rows are skipped. The only product setting changed is the manual exclusion. Prices, stock and the individual approval policy stay intact.
 

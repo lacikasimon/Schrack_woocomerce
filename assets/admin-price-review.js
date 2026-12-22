@@ -51,8 +51,8 @@
 		progress.hidden = !active();
 		const applying = state.phase === 'apply';
 		const completed = view.counts.fixed + view.counts.failed + view.counts.changed;
-		progress.max = Math.max(1, applying ? completed + view.counts.pending : state.last);
-		progress.value = applying ? completed : state.cursor;
+		progress.max = Math.max(1, applying ? completed + view.counts.pending : state.last ?? 1);
+		progress.value = applying ? completed : state.cursor ?? 0;
 		const text = active() && !running ? 'Procesare întreruptă. Progresul este salvat.' : phases[state.phase];
 		get('[data-progress]').textContent = text + (state.id ?
 			' Verificate ' + number.format(state.scanned) + ' · Corectate ' + number.format(view.counts.fixed) + ' · Început la ' + state.started : '');

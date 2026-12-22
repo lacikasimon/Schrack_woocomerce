@@ -1,5 +1,5 @@
 <?php
-/** Per-manager preview and resumable application of manual Schrack price exclusions. */
+/** Per-manager preview and resumable changes to exclusions and held offers by SKU. */
 defined( 'ABSPATH' ) || exit;
 
 final class Schrack_Price_Exclusion_Batch {
@@ -8,7 +8,7 @@ final class Schrack_Price_Exclusion_Batch {
 	private const MAX_BYTES = 1048576;
 	private const SAVE_SIZE = 20;
 	private const PAGE_SIZE = 25;
-	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
+	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'ineligible', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
 	private string $table;
 	private int $owner;
 
@@ -26,12 +26,28 @@ final class Schrack_Price_Exclusion_Batch {
 		return $result;
 	}
 
-	private static function parse_codes( string $text ): array {
-		$text  = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
-		$codes = array();
-		foreach ( preg_split( '/[\r\n]+/', $text, self::MAX_ROWS + 1, PREG_SPLIT_NO_EMPTY ) as $line ) {
-			if ( preg_match( '/^"(?:[^"]++|"")*"$/D', $line ) ) {
-				$code = str_replace( '""', '"', substr( $line, 1, -1 ) );
+	private static function parse_codes( string $text, string $mode ): array {
+		$text   = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
+		$codes  = array();
+		$lines  = preg_split( '/[\r\n]+/', $text, self::MAX_ROWS + 2, PREG_SPLIT_NO_EMPTY );
+		$report = preg_match( '/^"?SKU"?([,;\t])"?Preț actual /D', $lines[0] ?? '', $match );
+		if ( $report ) {
+			if ( 'approve' !== $mode ) {
+				throw new RuntimeException( 'Pentru raportul de excluderi automate alege aprobarea ofertelor.' );
+			}
+			$header = str_getcsv( array_shift( $lines ), $match[1], '"', '' );
+			if ( 3 !== count( $header ) || 'Motivul excluderii' !== $header[2] ) {
+				throw new RuntimeException( 'Păstrează antetul raportului de excluderi automate.' );
+			}
+		}
+		foreach ( $lines as $line ) {
+			if ( $report || preg_match( '/^"(?:[^"]++|"")*"$/D', $line ) ) {
+				// Neither the exported price nor the explanation is a code or a price instruction.
+				$cells = str_getcsv( $line, $report ? $match[1] : ',', '"', '' );
+				if ( $report && ( 3 !== count( $cells ) || '' === trim( $cells[0] ) ) ) {
+					throw new RuntimeException( 'Verifică formatul raportului de excluderi automate.' );
+				}
+				$code = $cells[0];
 				$codes[] = preg_match( "/^'['=+@-]/", $code ) ? substr( $code, 1 ) : $code;
 			} else {
 				// Keep accepting simple pasted lists with multiple codes per line.
@@ -101,10 +117,10 @@ final class Schrack_Price_Exclusion_Batch {
 		global $wpdb;
 		$mode = $input['mode'] ?? '';
 		$text = $input['codes'] ?? '';
-		if ( ! in_array( $mode, array( 'exclude', 'include' ), true ) || ! is_string( $text ) || strlen( $text ) > self::MAX_BYTES ) {
+		if ( ! in_array( $mode, array( 'exclude', 'include', 'approve' ), true ) || ! is_string( $text ) || strlen( $text ) > self::MAX_BYTES ) {
 			throw new RuntimeException( 'Alege operația și introdu o listă de maximum 1 MB.' );
 		}
-		$codes = self::parse_codes( $text );
+		$codes = self::parse_codes( $text, $mode );
 		$rows  = array();
 		$seen  = array();
 		foreach ( $codes as $code ) {
@@ -174,12 +190,16 @@ final class Schrack_Price_Exclusion_Batch {
 		return $matches;
 	}
 
-	private function process( array &$state, callable $change ): void {
+	private function process( array &$state, callable $change, callable $offer, callable $approve ): void {
 		global $wpdb;
-		$save   = 'apply' === $state['phase'];
+		$save    = 'apply' === $state['phase'];
+		$pricing = 'approve' === $state['mode'];
+		if ( $pricing && $save ) {
+			Schrack_Price_Review::check_imports();
+		}
 		$status = $save ? 'pending' : 'scan';
 		$rows   = $this->check( $wpdb->get_results( $wpdb->prepare(
-			"SELECT position_no,code,details FROM {$this->table} WHERE job_id=%s AND status=%s ORDER BY position_no LIMIT %d",
+			"SELECT position_no,code,product_id,details FROM {$this->table} WHERE job_id=%s AND status=%s ORDER BY position_no LIMIT %d",
 			$state['id'], $status, $save ? self::SAVE_SIZE : self::SCAN_SIZE
 		) ) );
 		if ( $rows ) {
@@ -206,9 +226,13 @@ final class Schrack_Price_Exclusion_Batch {
 			$deadline = microtime( true ) + 3;
 			foreach ( $rows as $row ) {
 				$code = strtoupper( $row->code );
-				$candidates = $matches[ $code ] ?? array();
+				// A report may use #ID to identify a product without codes. Never approve by ID.
+				$candidates = $pricing && preg_match( '/^#\d+$/D', $code ) ? array() : ( $matches[ $code ] ?? array() );
 				$id = 1 === count( $candidates ) ? array_key_first( $candidates ) : 0;
-				$product = $id ? Schrack_Price_Exclusions::product( $id ) : null;
+				$product = null;
+				if ( $id ) {
+					$product = $pricing && ! $save ? $offer( $id ) : Schrack_Price_Exclusions::product( $id );
+				}
 				if ( $product && $code !== strtoupper( $product['sku'] ) && $code !== strtoupper( $product['item'] ) ) {
 					// Ignore an obsolete duplicate meta value rather than targeting a different SKU.
 					$product = null;
@@ -219,10 +243,15 @@ final class Schrack_Price_Exclusion_Batch {
 				$where = array( 'job_id' => $state['id'], 'position_no' => $row->position_no );
 				if ( $save ) {
 					$result = 'stale';
-					if ( $product && $row->details === $details ) {
+					if ( $product && $id === (int) $row->product_id ) {
 						try {
-							$change( array( 'operation' => $state['mode'], 'product' => $id, 'ticket' => $ticket, 'confirm' => 'yes' ) );
-							$result = 'saved';
+							if ( $pricing ) {
+								// The entire offer snapshot is compared again under the product lock.
+								$result = $approve( $id, $row->details ) ? 'saved' : 'stale';
+							} elseif ( $row->details === $details ) {
+								$change( array( 'operation' => $state['mode'], 'product' => $id, 'ticket' => $ticket, 'confirm' => 'yes' ) );
+								$result = 'saved';
+							}
 						} catch ( RuntimeException $error ) {
 							$result = 'failed';
 						}
@@ -234,6 +263,7 @@ final class Schrack_Price_Exclusion_Batch {
 						! $id => 'ambiguous',
 						! $product => 'restricted',
 						isset( $seen[ $id ] ) => 'duplicate',
+						$pricing => isset( $product['plan'] ) ? 'pending' : 'ineligible',
 						$product['excluded'] === ( 'exclude' === $state['mode'] ) => 'unchanged',
 						default => 'pending',
 					};
@@ -287,11 +317,13 @@ final class Schrack_Price_Exclusion_Batch {
 				self::PAGE_SIZE, ( $page - 1 ) * self::PAGE_SIZE
 			) ) );
 			foreach ( $items as $item ) {
+				$product = $item->details ? json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR ) : null;
+				unset( $product['plan'] );
 				$rows[] = array(
 					'position' => (int) $item->position_no,
 					'code'     => $item->code,
 					'status'   => $item->status,
-					'product'  => $item->details ? json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR ) : null,
+					'product'  => $product,
 				);
 			}
 		}
@@ -299,7 +331,7 @@ final class Schrack_Price_Exclusion_Batch {
 	}
 
 	/** Called by the authenticated price-review handler under the same writer lock. */
-	public function request( array $input, callable $change ): array {
+	public function request( array $input, callable $change, callable $offer, callable $approve ): array {
 		global $wpdb;
 		$key = 'schrack_exclusion_batch_' . $this->owner;
 		wp_cache_delete( $key, 'options' );
@@ -323,9 +355,9 @@ final class Schrack_Price_Exclusion_Batch {
 		} elseif ( 'bulk_apply' === $op && 'ready' === $state['phase'] && 'yes' === ( $input['confirm'] ?? '' )
 			&& ( $input['mode'] ?? '' ) === $state['mode'] ) {
 			$state['phase'] = 'apply';
-			$this->process( $state, $change );
+			$this->process( $state, $change, $offer, $approve );
 		} elseif ( 'bulk_step' === $op && in_array( $state['phase'], array( 'scan', 'apply' ), true ) ) {
-			$this->process( $state, $change );
+			$this->process( $state, $change, $offer, $approve );
 		} else {
 			throw new RuntimeException( 'Finalizează previzualizarea și confirmă operația aleasă.' );
 		}
