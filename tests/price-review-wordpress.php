@@ -659,6 +659,7 @@ $export_offers = static function ( array $params = array() ) use ( &$batch, $rev
 	) );
 };
 $cells = static fn( string $line ): array => str_getcsv( $line, ',', '"', '' );
+$changed_scope = array( 'scope' => 'changed' );
 $preview_offers( "00000042\n" . Schrack_Price_Exclusions::csv_cell( '=TEST,"CSV"' ) . "\nXC150512--\nCANNOT-EDIT\nNOT-FOUND\n00000042\nSHARED-CODE" );
 add_filter( 'map_meta_cap', $restrict, 10, 4 );
 $report = $export_offers();
@@ -681,6 +682,7 @@ for ( $i = 1; $i <= 111; ++$i ) {
 }
 $preview_offers( implode( "\n", $csv_codes ) );
 $before = $batch;
+$bad_list( 'export', $changed_scope );
 $bad_list( 'export', array( 'scope' => 'all' ) );
 $bad_list( 'export', array( 'scope' => 'filtered', 'revision' => 0 ) );
 $bad_list( 'export', array( 'scope' => 'filtered', 'offset' => -1 ) );
@@ -716,6 +718,7 @@ review_check( ! $batch['csv']['selected'] && ! $batch['csv']['marked'], 'Empty m
 $differences = array( 'filter' => 'csv_changed' );
 $bulk( 'status', $differences );
 review_check( 0 === $batch['total'] && ! $batch['filtered_eligible'] && ! $export_offers( $differences )['lines'], 'An empty comparison never matches the full preview' );
+review_check( ! $export_offers( $changed_scope )['lines'], 'No marked differences means no rows for reapproval' );
 $bad_list( 'preview', array( 'mode' => 'include', 'codes' => $blank ) );
 foreach ( array( $blank . '=1+1', $blank . 'maybe', $blank . ',DA', substr( $blank, 0, -1 ), str_replace( 'Aprobare', 'Wrong column', $blank ) ) as $bad_csv ) {
 	$bad_list( 'preview', array( 'mode' => 'approve', 'codes' => $bad_csv ) );
@@ -726,6 +729,11 @@ $preview_offers( str_replace( 'RON', 'EUR', $header ) . $chosen['lines'][1] . 'D
 $bulk( 'status', $differences );
 review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && 'EUR' === $batch['csv']['currency']
 	&& 'RON' === $batch['rows'][0]['product']['currency'] && null === $batch['rows'][0]['csv_change_percent'], 'Different currencies cannot produce a percentage' );
+$currency_csv = $export_offers( $changed_scope );
+review_check( 'SKU,Preț propus inițial (EUR),Preț propus acum (RON),Diferență CSV (%),Aprobare nouă' === $currency_csv['header']
+	&& array( 'CSV-OFFER-110', '21.78', '21.78', '', '' ) === $cells( $currency_csv['lines'][0] ), 'Both currencies are labeled and no cross-currency percentage is invented' );
+$preview_offers( $currency_csv['header'] . "\r\n" . $currency_csv['lines'][0] . 'DA' );
+review_check( array( 1 ) === $batch['csv']['selected'] && 'RON' === $batch['csv']['currency'], 'New mark applies to the recalculated proposal currency' );
 $preview_offers( $header . str_replace( '21.78', '0.01', $chosen['lines'][1] ) . 'DA' );
 review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && '21.78' === $batch['rows'][0]['product']['new'], 'Changed price is neither imported nor checked' );
 
@@ -756,6 +764,31 @@ foreach ( array( array( 'min_csv_change' => '1', 'max_csv_change' => '0' ), arra
 	$bad_list( 'status', $bad_filter );
 	$bad_list( 'apply', $bad_filter + $confirm_offers );
 }
+
+$bad_list( 'export', $changed_scope + array( 'revision' => 0 ) );
+wp_set_current_user( $second_user );
+$bad_list( 'export', $changed_scope );
+wp_set_current_user( $user );
+$before = $batch;
+$changed_csv = $export_offers( $changed_scope + array( 'filter' => 'missing', 'selected' => '[3]', 'new' => '0.01' ) + $combined );
+$changed_lines = array_map( $cells, $changed_csv['lines'] );
+review_check( 'SKU,Preț propus inițial (RON),Preț propus acum (RON),Diferență CSV (%),Aprobare nouă' === $changed_csv['header']
+	&& array( 'CSV-OFFER-003', 'CSV-OFFER-008', 'CSV-OFFER-002', 'CSV-OFFER-005', 'CSV-OFFER-007' ) === array_column( $changed_lines, 0 )
+	&& array( '50', '50', '-50', '', '' ) === array_column( $changed_lines, 3 )
+	&& array( 'CSV-OFFER-002', '43.56', '21.78', '-50', '' ) === $changed_lines[2]
+	&& '0' === $changed_lines[3][1] && array_fill( 0, 5, '' ) === array_column( $changed_lines, 4 ), 'Only changed marked offers, sorted across filters with fresh blank marks and original CSV bases' );
+$bulk( 'status', $combined );
+review_check( $batch === $before, 'Reapproval export leaves preview and selections intact' );
+$again = "\xEF\xBB\xBF" . $changed_csv['header'] . "\r\n" . implode( "\r\n", $changed_csv['lines'] );
+$bad_list( 'preview', array( 'mode' => 'exclude', 'codes' => $again ) );
+foreach ( array( $again . 'maybe', $again . ',X', str_replace( 'Aprobare nouă', 'Aprobare', $again ) ) as $invalid ) {
+	$bad_list( 'preview', array( 'mode' => 'approve', 'codes' => $invalid ) );
+}
+$preview_offers( $again );
+review_check( ! $batch['csv']['selected'] && ! $batch['csv']['marked'] && 5 === $batch['counts']['pending'], 'The original approval marks do not carry over' );
+$preview_offers( str_replace( ',', ';', $changed_csv['header'] ) . "\nCSV-OFFER-002;0,01;21,780;999;IGEN\nCSV-OFFER-003;21,78;14,52;0;X" );
+review_check( array( 1 ) === $batch['csv']['selected'] && array( 2 ) === $batch['csv']['changed']
+	&& '21.78' === $batch['rows'][1]['product']['new'] && 50.0 === $batch['rows'][1]['csv_change_percent'], 'Only the current proposal column is compared on reimport, with percentages recalculated' );
 
 $marked = array_merge( $first_csv['lines'], $last_csv['lines'] );
 foreach ( array( 1 => 'da', 2 => '0', 3 => 'NEM', 26 => ' Igen ', 100 => 'x', 105 => '1' ) as $position => $marker ) {
@@ -806,6 +839,11 @@ $filtered = $export_offers( $differences + array( 'sort_change' => 'asc' ) );
 $tail = $export_offers( $differences + array( 'sort_change' => 'asc', 'offset' => $filtered['next'] ) );
 review_check( 100 === count( $filtered['lines'] ) && 1 === count( $tail['lines'] ) && 'CSV-OFFER-004' === $cells( $tail['lines'][0] )[0]
 	&& '29.04' === $cells( $tail['lines'][0] )[2] && '' === $cells( $tail['lines'][0] )[5], 'Filtered export uses recalculated proposals, never the old CSV amount or mark' );
+$changed_request = $changed_scope + array( 'sort_change' => 'csv_asc', 'min_csv_change' => '99' );
+$changed_page = $export_offers( $changed_request );
+$changed_tail = $export_offers( $changed_request + array( 'offset' => $changed_page['next'] ) );
+review_check( 100 === $changed_page['next'] && 100 === count( $changed_page['lines'] ) && ! $changed_tail['next']
+	&& $changed_page['header'] === $changed_tail['header'] && array( 'CSV-OFFER-004,21.78,29.04,33.333333,' ) === $changed_tail['lines'], 'Changed report spans CSV pages and preserves the exact signed CSV percentage' );
 update_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, $quote_before );
 $key = 'schrack_exclusion_batch_' . $user;
 $old_preview = get_option( $key );
@@ -824,6 +862,10 @@ unset( $old_preview['csv']['prices'] );
 update_option( $key, $old_preview, false );
 $bulk( 'status', $differences );
 review_check( ! $batch['csv']['can_compare'] && '' === $batch['filter'] && null === $batch['rows'][0]['csv_price'], 'Older previews without stored amounts require a new CSV import' );
+$bad_list( 'export', $changed_scope );
+$preview_offers( $changed_tail['header'] . "\n" . $changed_tail['lines'][0] . 'DA' );
+review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && '29.04' === $batch['rows'][0]['csv_price']
+	&& array( 'CSV-OFFER-004,29.04,21.78,-25,' ) === $export_offers( $changed_scope )['lines'], 'A second supplier change requires a fresh mark against the most recent export' );
 
 $preview_offers( $header . $pending_codes[25] . ",0,21.78,0,Test,DA\n" . $pending_codes[10] . ',0,21.78,0,Test,' );
 review_check( array( 1 ) === $batch['csv']['selected'] && 2 === $batch['counts']['pending'], 'The unmarked offer remains reviewable' );

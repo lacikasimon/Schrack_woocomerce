@@ -33,26 +33,42 @@ final class Schrack_Price_Exclusion_Batch {
 		return str_contains( $amount, '.' ) ? rtrim( rtrim( $amount, '0' ), '.' ) : $amount;
 	}
 
+	/** Only the proposal in column three can be marked. Older reports supply SKUs only. */
+	private static function approval_currency( array $header ): ?string {
+		$columns = count( $header );
+		if ( 5 === $columns && preg_match( '/^Preț propus inițial \(.+\)$/D', $header[1] )
+			&& preg_match( '/^Preț propus acum \((.+)\)$/D', $header[2], $currency )
+			&& 'Diferență CSV (%)' === $header[3] && 'Aprobare nouă' === $header[4] ) {
+			return $currency[1];
+		}
+		if ( preg_match( '/^Preț actual \((.+)\)$/D', $header[1] ?? '', $currency ) ) {
+			if ( 3 === $columns && 'Motivul excluderii' === $header[2] ) {
+				return null;
+			}
+			if ( ( 5 === $columns || ( 6 === $columns && 'Aprobare' === $header[5] ) )
+				&& "Preț nou propus ({$currency[1]})" === $header[2]
+				&& 'Variație (%)' === $header[3] && 'Motivul excluderii' === $header[4] ) {
+				return 6 === $columns ? $currency[1] : null;
+			}
+		}
+		throw new RuntimeException( 'Păstrează antetul original al raportului CSV.' );
+	}
+
 	private static function parse_codes( string $text, string $mode ): array {
 		$text   = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
 		$codes  = array();
 		$csv    = null;
 		$lines  = preg_split( '/[\r\n]+/', $text, self::MAX_ROWS + 2, PREG_SPLIT_NO_EMPTY );
-		$report = preg_match( '/^"?SKU"?([,;\t])"?Preț actual /D', $lines[0] ?? '', $match );
+		$report = preg_match( '/^"?SKU"?([,;\t])"?Preț (?:actual|propus) /D', $lines[0] ?? '', $match );
 		if ( $report ) {
 			if ( 'approve' !== $mode ) {
-				throw new RuntimeException( 'Pentru raportul de excluderi automate alege aprobarea ofertelor.' );
+				throw new RuntimeException( 'Pentru raportul CSV alege aprobarea ofertelor.' );
 			}
 			$header = str_getcsv( array_shift( $lines ), $match[1], '"', '' );
 			$columns = count( $header );
-			$preview = in_array( $columns, array( 5, 6 ), true )
-				&& preg_match( '/^Preț actual \((.+)\)$/D', $header[1], $currency )
-				&& "Preț nou propus ({$currency[1]})" === $header[2]
-				&& 'Variație (%)' === $header[3] && 'Motivul excluderii' === $header[4];
-			if ( 6 === $columns && $preview && 'Aprobare' === $header[5] ) {
-				$csv = array( 'currency' => $currency[1], 'prices' => array(), 'marked' => 0, 'selected' => array(), 'changed' => array() );
-			} elseif ( ! ( 5 === $columns && $preview ) && ! ( 3 === $columns && 'Motivul excluderii' === $header[2] ) ) {
-				throw new RuntimeException( 'Păstrează antetul raportului de excluderi automate.' );
+			$currency = self::approval_currency( $header );
+			if ( null !== $currency ) {
+				$csv = array( 'currency' => $currency, 'prices' => array(), 'marked' => 0, 'selected' => array(), 'changed' => array() );
 			}
 		}
 		foreach ( $lines as $line ) {
@@ -60,17 +76,17 @@ final class Schrack_Price_Exclusion_Batch {
 				// Neither the exported price nor the explanation is a code or a price instruction.
 				$cells = str_getcsv( $line, $report ? $match[1] : ',', '"', '' );
 				if ( $report && ( $columns !== count( $cells ) || '' === trim( $cells[0] ) ) ) {
-					throw new RuntimeException( 'Verifică formatul raportului de excluderi automate.' );
+					throw new RuntimeException( 'Verifică formatul raportului CSV.' );
 				}
 				$code = $cells[0];
 				$codes[] = preg_match( "/^'['=+@-]/", $code ) ? substr( $code, 1 ) : $code;
 				if ( null !== $csv ) {
-					$mark = strtoupper( trim( $cells[5] ) );
+					$mark = strtoupper( trim( $cells[ $columns - 1 ] ) );
 					if ( in_array( $mark, array( 'DA', 'IGEN', 'X', '1' ), true ) ) {
 						++$csv['marked'];
 						$csv['prices'][ count( $codes ) ] = self::csv_amount( $cells[2] );
 					} elseif ( ! in_array( $mark, array( '', 'NU', 'NEM', '0' ), true ) ) {
-						throw new RuntimeException( sprintf( 'Marcaj nevalid la poziția %d. În coloana Aprobare scrie DA, IGEN, X sau 1 pentru selectare ori lasă celula goală.', count( $codes ) ) );
+						throw new RuntimeException( sprintf( 'Marcaj nevalid la poziția %d. În ultima coloană scrie DA, IGEN, X sau 1 pentru selectare ori lasă celula goală.', count( $codes ) ) );
 					}
 				}
 			} else {
@@ -511,26 +527,32 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'approve' !== ( $state['mode'] ?? '' ) || 'ready' !== $state['phase'] || empty( $state['percent_ready'] ) ) {
 			throw new RuntimeException( 'Finalizează previzualizarea ofertelor înainte de export.' );
 		}
-		if ( ( isset( $range['bounds']['csv_change_percent'] ) || str_starts_with( $range['sort'], 'csv_' ) )
+		$scope = $input['scope'] ?? '';
+		$changed = 'changed' === $scope;
+		if ( ( $changed || isset( $range['bounds']['csv_change_percent'] ) || str_starts_with( $range['sort'], 'csv_' ) )
 			&& ( ! isset( $state['csv']['prices'] ) || empty( $state['csv_percent_ready'] ) ) ) {
 			throw new RuntimeException( 'Actualizează previzualizarea CSV înainte de export.' );
 		}
-		$scope = $input['scope'] ?? '';
 		$offset = $input['offset'] ?? 0;
-		if ( ! in_array( $scope, array( 'filtered', 'selected' ), true ) || ! is_scalar( $offset )
+		if ( ! in_array( $scope, array( 'filtered', 'selected', 'changed' ), true ) || ! is_scalar( $offset )
 			|| ! preg_match( '/^\d{1,5}$/D', (string) $offset ) || (int) $offset >= $state['total'] ) {
 			throw new RuntimeException( 'Cererea de export nu este validă.' );
 		}
 		$offset = (int) $offset;
-		if ( 'selected' === $scope ) {
-			[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
+		$filter = $input['filter'] ?? '';
+		$positions = null;
+		if ( 'filtered' !== $scope ) {
+			// Keep the preview sort order, including for changes hidden by active filters.
 			$range['bounds'] = array();
-			[ $where, $order ] = $this->list_query( $state, 'pending', $range, $positions );
-		} else {
-			[ $where, $order ] = $this->list_query( $state, $input['filter'] ?? '', $range );
+			$filter = $changed ? self::CSV_CHANGED : 'pending';
+			if ( 'selected' === $scope ) {
+				[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
+			}
 		}
+		[ $where, $order ] = $this->list_query( $state, $filter, $range, $positions );
+		$percent_column = $changed ? 'csv_change_percent' : 'change_percent';
 		$items = $this->check( $wpdb->get_results( $wpdb->prepare(
-			"SELECT product_id,status,details,change_percent FROM {$this->table}
+			"SELECT position_no,product_id,status,details,{$percent_column} AS percent_value FROM {$this->table}
 			WHERE {$where} ORDER BY {$order} LIMIT %d OFFSET %d", self::SCAN_SIZE + 1, $offset
 		) ) );
 		$more = count( $items ) > self::SCAN_SIZE;
@@ -548,18 +570,24 @@ final class Schrack_Price_Exclusion_Batch {
 				throw new RuntimeException( 'Datele ofertelor nu sunt coerente. Reia previzualizarea.' );
 			}
 			$currency = $product['currency'];
-			$lines[] = implode( ',', array(
+			$base = $changed ? $state['csv']['prices'][ $item->position_no ] : $product['current'];
+			$cells = array(
 				Schrack_Price_Exclusions::csv_cell( $product['sku'] ),
-				Schrack_Price_Exclusions::csv_price( $product['current'] ),
+				Schrack_Price_Exclusions::csv_price( $base ),
 				Schrack_Price_Exclusions::csv_price( $product['new'] ),
-				null === $item->change_percent ? '' : rtrim( rtrim( $item->change_percent, '0' ), '.' ),
-				Schrack_Price_Exclusions::csv_cell( $product['reason'] ),
-				'', // Both exports start with an empty approval column.
-			) );
+				null === $item->percent_value ? '' : rtrim( rtrim( $item->percent_value, '0' ), '.' ),
+			);
+			if ( ! $changed ) {
+				$cells[] = Schrack_Price_Exclusions::csv_cell( $product['reason'] );
+			}
+			$cells[] = ''; // A previous mark never approves a new proposal.
+			$lines[] = implode( ',', $cells );
 		}
+		$header = $changed
+			? array( 'SKU', "Preț propus inițial ({$state['csv']['currency']})", "Preț propus acum ({$currency})", 'Diferență CSV (%)', 'Aprobare nouă' )
+			: array( 'SKU', "Preț actual ({$currency})", "Preț nou propus ({$currency})", 'Variație (%)', 'Motivul excluderii', 'Aprobare' );
 		return array(
-			'header'  => 'SKU,' . Schrack_Price_Exclusions::csv_cell( "Preț actual ({$currency})" ) . ','
-				. Schrack_Price_Exclusions::csv_cell( "Preț nou propus ({$currency})" ) . ',Variație (%),Motivul excluderii,Aprobare',
+			'header'  => implode( ',', array_map( array( Schrack_Price_Exclusions::class, 'csv_cell' ), $header ) ),
 			'lines'   => $lines,
 			'skipped' => count( $items ) - count( $lines ),
 			'next'    => $more ? $offset + self::SCAN_SIZE : 0,

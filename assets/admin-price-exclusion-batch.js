@@ -79,6 +79,10 @@
 		control('clear-selection').disabled = locked || !selected.size;
 		control('export-filtered').disabled = locked || !view.total;
 		control('export-selected').disabled = locked || !selected.size;
+		const changedCount = view.csv?.changed.length || 0;
+		control('export-changed').hidden = get('[data-changed-export-help]').hidden = !view.csv?.can_compare;
+		control('export-changed').disabled = locked || !changedCount;
+		control('export-changed').textContent = 'Exportă ofertele modificate (CSV) · ' + changedCount;
 		control('apply').disabled = locked || !selected.size;
 		control('apply').textContent = 'Aprobă prețurile selectate (' + selected.size + ')';
 		get('[data-selected-count]').textContent = 'Selectate: ' + selected.size + ' din ' + view.eligible.length
@@ -301,7 +305,7 @@
 		controls();
 		const data = requestData('export', { scope, filter: displayedFilter, ...range });
 		if (scope === 'selected') data.set('selected', JSON.stringify([...selected]));
-		const total = scope === 'selected' ? selected.size : view.total;
+		const total = { filtered: view.total, selected: selected.size, changed: view.csv?.changed.length }[scope];
 		const parts = ['\uFEFF'];
 		let count = 0, skipped = 0, header = '', offset = 0;
 		try {
@@ -329,7 +333,7 @@
 			if (count + skipped !== total) throw new Error('Lista este incompletă. Reia previzualizarea.');
 			exportStatus.textContent = 'Produse exportate: ' + count + (skipped ? ' · Poziții omise (duplicate, fără produs unic sau fără acces): ' + skipped : '');
 			if (!count) return;
-			const name = scope === 'selected' ? 'selectate' : 'filtrate';
+			const name = { filtered: 'filtrate', selected: 'selectate', changed: 'modificate' }[scope];
 			download.download = 'schrack-oferte-' + name + '-' + new Date().toISOString().slice(0, 10) + '.csv';
 			download.href = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
 			download.textContent = download.download;
@@ -432,8 +436,9 @@
 		}
 	});
 	root.addEventListener('input', clearExport);
-	control('export-filtered').addEventListener('click', () => exportPreview('filtered'));
-	control('export-selected').addEventListener('click', () => exportPreview('selected'));
+	for (const scope of ['filtered', 'selected', 'changed']) {
+		control('export-' + scope).addEventListener('click', () => exportPreview(scope));
+	}
 	codes.addEventListener('input', controls);
 	mode.addEventListener('change', controls);
 	function validateRange() {
