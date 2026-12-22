@@ -11,13 +11,17 @@
 	const csvFilter = filter.querySelector('[value="csv_changed"]');
 	const csvFilterLabel = csvFilter.textContent;
 	const changeFilter = get('[data-change-filter]');
-	const { min_change: minChange, max_change: maxChange, sort_change: sortChange } = changeFilter.elements;
+	const { min_change: minChange, max_change: maxChange, min_csv_change: minCsv, max_csv_change: maxCsv,
+		sort_change: sortChange } = changeFilter.elements;
+	const limits = [[minChange, maxChange], [minCsv, maxCsv]];
 	const limit = field => field.value.trim().replace('−', '-').replace(',', '.');
-	const rangeInput = () => ({ min_change: limit(minChange), max_change: limit(maxChange), sort_change: sortChange.value });
-	let range = { min_change: '', max_change: '', sort_change: '' };
+	const rangeInput = () => ({
+		min_change: limit(minChange), max_change: limit(maxChange),
+		min_csv_change: limit(minCsv), max_csv_change: limit(maxCsv), sort_change: sortChange.value
+	});
+	let range = { min_change: '', max_change: '', min_csv_change: '', max_csv_change: '', sort_change: '' };
 	let displayedFilter = '';
-	const rangeDirty = () => view?.state.mode === 'approve' && (range.min_change !== limit(minChange)
-		|| range.max_change !== limit(maxChange) || range.sort_change !== sortChange.value);
+	const rangeDirty = () => view?.state.mode === 'approve' && Object.entries(rangeInput()).some(([key, value]) => value !== range[key]);
 	const pageCheck = get('[data-select-page]');
 	const selected = new Set();
 	const exportStatus = get('[data-offer-export-status]');
@@ -139,20 +143,35 @@
 		return node;
 	}
 
+	function addPercent(row, value) {
+		const cell = add(row, 'td', variation(value));
+		cell.className = 'spe-percent';
+		if (Number.isFinite(value)) cell.title = precisePercent.format(value) + '%';
+		return cell;
+	}
+
 	function render() {
 		const { state, counts } = view;
 		get('[data-list-results]').hidden = !state.id;
 		if (!state.id) return;
 		const pricing = state.mode === 'approve';
 		const choosing = pricing && state.phase === 'ready';
-		const comparing = choosing && view.csv?.can_compare;
+		const comparing = choosing && Boolean(view.csv?.can_compare);
 		changeFilter.hidden = !pricing;
+		get('[data-csv-range]').hidden = !comparing;
+		get('[data-csv-explanation]').hidden = !comparing;
+		for (const opt of sortChange.options) {
+			if (opt.value.startsWith('csv_')) opt.disabled = opt.hidden = !comparing;
+		}
 		get('table').classList.toggle('spe-offers', pricing);
+		get('table').classList.toggle('spe-comparison', comparing);
 		get('[data-manual-column]').hidden = pricing;
 		root.querySelectorAll('[data-offer-column]').forEach(th => { th.hidden = !pricing; });
 		pageCheck.closest('th').hidden = !choosing;
 		get('[data-current-price]').textContent = ['apply', 'done'].includes(state.phase) ? 'Preț la previzualizare' : 'Preț actual';
 		get('[data-csv-price]').hidden = !comparing;
+		get('[data-csv-percent]').hidden = !comparing;
+		get('[data-shop-percent]').textContent = comparing ? 'Variație magazin (%)' : 'Variație (%)';
 		get('[data-proposed-price]').textContent = comparing ? 'Preț propus acum' : 'Preț nou propus';
 		labels.pending = pricing ? (state.phase === 'apply' ? 'De aprobat' : 'Eligibile') : 'De modificat';
 		labels.saved = pricing ? 'Aprobate' : 'Salvate';
@@ -207,11 +226,10 @@
 					if (changedOffers.has(row.position)) csvPrice.className = 'spe-held';
 				}
 				const proposal = add(tr, 'td', amount(p?.new, p?.currency));
-				const delta = add(tr, 'td', variation(p?.change_percent));
-				delta.className = 'spe-percent';
-				if (Number.isFinite(p?.change_percent)) delta.title = precisePercent.format(p.change_percent) + '%';
+				if (comparing) addPercent(tr, row.csv_change_percent);
+				const shopChange = addPercent(tr, p?.change_percent);
 				if (p?.new && p.current !== '' && Number(p.new) > Number(p.current)) {
-					add(proposal, 'strong', 'Creștere').className = 'spe-held';
+					add(comparing ? shopChange : proposal, 'strong', 'Creștere').className = 'spe-held';
 				}
 			} else {
 				const changes = ['pending', 'saved'].includes(row.status);
@@ -347,7 +365,15 @@
 			denied = response.status === 401 || response.status === 403;
 			const next = await readResult(response);
 			// A failed refresh must never let a new filter select rows from the old result.
-			range = requestedRange;
+			range = { ...requestedRange };
+			if (!next.csv?.can_compare) {
+				// Do not carry invisible CSV limits into a new list or the approval results.
+				minCsv.value = maxCsv.value = range.min_csv_change = range.max_csv_change = '';
+				minCsv.setCustomValidity('');
+				maxCsv.setCustomValidity('');
+				if (sortChange.value.startsWith('csv_')) sortChange.value = '';
+				if (range.sort_change.startsWith('csv_')) range.sort_change = '';
+			}
 			displayedFilter = next.filter;
 			filter.value = displayedFilter;
 			if (!view && next.source !== undefined) {
@@ -411,13 +437,15 @@
 	codes.addEventListener('input', controls);
 	mode.addEventListener('change', controls);
 	function validateRange() {
-		for (const field of [minChange, maxChange]) {
-			const value = limit(field);
-			field.setCustomValidity(!value || /^[+-]?[0-9]{1,15}(?:\.[0-9]{1,6})?$/.test(value)
-				? '' : 'Introdu un procent cu cel mult șase zecimale.');
-		}
-		if (limit(minChange) && limit(maxChange) && Number(limit(minChange)) > Number(limit(maxChange))) {
-			maxChange.setCustomValidity('Variația maximă trebuie să fie cel puțin egală cu cea minimă.');
+		for (const [minimum, maximum] of limits) {
+			for (const field of [minimum, maximum]) {
+				const value = limit(field);
+				field.setCustomValidity(!value || /^[+-]?[0-9]{1,15}(?:\.[0-9]{1,6})?$/.test(value)
+					? '' : 'Introdu un procent cu cel mult șase zecimale.');
+			}
+			if (limit(minimum) && limit(maximum) && Number(limit(minimum)) > Number(limit(maximum))) {
+				maximum.setCustomValidity('Limita maximă trebuie să fie cel puțin egală cu limita minimă.');
+			}
 		}
 		controls();
 	}
@@ -429,7 +457,8 @@
 	});
 	sortChange.addEventListener('change', () => changeFilter.requestSubmit());
 	control('reset-change').addEventListener('click', () => {
-		minChange.value = maxChange.value = sortChange.value = '';
+		for (const field of limits.flat()) field.value = '';
+		sortChange.value = '';
 		validateRange();
 		changeFilter.requestSubmit();
 	});

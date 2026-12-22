@@ -173,11 +173,12 @@ final class Schrack_Price_Exclusion_Batch {
 			product_id bigint(20) unsigned NOT NULL DEFAULT 0,
 			details longtext NULL,
 			change_percent decimal(40,6) NULL,
+			csv_change_percent decimal(40,6) NULL,
 			PRIMARY KEY (owner_id,position_no),
 			KEY job_status (job_id,status,position_no),
 			KEY job_product (job_id,product_id)
 		) ENGINE=InnoDB {$collate}" ) );
-		$this->ensure_percent_column();
+		$this->ensure_percent_columns();
 		$id = wp_generate_uuid4();
 		$this->check( $wpdb->query( 'START TRANSACTION' ) );
 		try {
@@ -197,47 +198,61 @@ final class Schrack_Price_Exclusion_Batch {
 		$state = array( 'id' => $id, 'revision' => 0, 'phase' => 'scan', 'mode' => $mode, 'total' => count( $rows ), 'percent_ready' => true );
 		if ( null !== $csv ) {
 			$state['csv'] = $csv;
+			$state['csv_percent_ready'] = true;
 		}
 		return $state;
 	}
 
 	/** Keep the sortable value separate from the exact offer snapshot used for approval. */
-	private static function percentage( ?array $product ): ?float {
-		$current = Schrack_Price_Unit::positive( $product['current'] ?? null );
+	private static function percentage( ?array $product, ?array $csv = null, int $position = 0 ): ?float {
+		if ( null !== $csv && $csv['currency'] !== ( $product['currency'] ?? null ) ) {
+			return null;
+		}
+		$base    = null === $csv ? ( $product['current'] ?? null ) : ( $csv['prices'][ $position ] ?? null );
+		$current = Schrack_Price_Unit::positive( $base );
 		$new     = Schrack_Price_Unit::positive( $product['new'] ?? null );
 		$percent = $current && $new ? ( $new - $current ) / $current * 100 : null;
-		return null !== $percent && is_finite( $percent ) ? round( $percent, 6 ) : null;
+		// An extremely small CSV amount can exceed the range of decimal(40,6).
+		return null !== $percent && is_finite( $percent ) && abs( $percent ) < 1e34 ? round( $percent, 6 ) : null;
 	}
 
-	private function ensure_percent_column(): void {
+	private function ensure_percent_columns(): void {
 		global $wpdb;
-		if ( ! $this->check( $wpdb->get_var( "SHOW COLUMNS FROM {$this->table} WHERE Field='change_percent'" ) ) ) {
-			$this->check( $wpdb->query( "ALTER TABLE {$this->table} ADD COLUMN change_percent decimal(40,6) NULL" ) );
+		$columns = $this->check( $wpdb->get_col( "SHOW COLUMNS FROM {$this->table}" ) );
+		foreach ( array( 'change_percent', 'csv_change_percent' ) as $column ) {
+			if ( ! in_array( $column, $columns, true ) ) {
+				$this->check( $wpdb->query( "ALTER TABLE {$this->table} ADD COLUMN {$column} decimal(40,6) NULL" ) );
+			}
 		}
 	}
 
 	/** Upgrade only this manager's earlier preview, using saved prices even if the catalog changed. */
-	private function upgrade_percentages( string $job ): void {
+	private function upgrade_percentages( string $job, ?array $csv = null ): void {
 		global $wpdb;
-		$this->ensure_percent_column();
+		$this->ensure_percent_columns();
+		$column = null === $csv ? 'change_percent' : 'csv_change_percent';
+		$scope = $wpdb->prepare( 'owner_id=%d AND job_id=%s', $this->owner, $job );
+		if ( null !== $csv ) {
+			$scope .= " AND status='pending'";
+		}
 		$cursor = 0;
 		do {
 			$rows = $this->check( $wpdb->get_results( $wpdb->prepare(
-				"SELECT position_no,details FROM {$this->table} WHERE job_id=%s AND position_no>%d
-				AND details IS NOT NULL ORDER BY position_no LIMIT %d", $job, $cursor, self::SCAN_SIZE
+				"SELECT position_no,details FROM {$this->table} WHERE {$scope} AND position_no>%d
+				AND details IS NOT NULL ORDER BY position_no LIMIT %d", $cursor, self::SCAN_SIZE
 			) ) );
 			$cases = array();
 			$start = $cursor;
 			foreach ( $rows as $row ) {
 				$cursor = (int) $row->position_no;
-				$value = self::percentage( json_decode( $row->details, true, 16, JSON_THROW_ON_ERROR ) );
+				$value = self::percentage( json_decode( $row->details, true, 16, JSON_THROW_ON_ERROR ), $csv, $cursor );
 				if ( null !== $value ) {
 					$cases[] = $wpdb->prepare( 'WHEN %d THEN %f', $cursor, $value );
 				}
 			}
 			if ( $cases ) {
-				$where = $wpdb->prepare( 'job_id=%s AND position_no>%d AND position_no<=%d', $job, $start, $cursor );
-				$this->check( $wpdb->query( "UPDATE {$this->table} SET change_percent=CASE position_no " . implode( ' ', $cases ) . " END WHERE {$where}" ) );
+				$where = $wpdb->prepare( "{$scope} AND position_no>%d AND position_no<=%d", $start, $cursor );
+				$this->check( $wpdb->query( "UPDATE {$this->table} SET {$column}=CASE position_no " . implode( ' ', $cases ) . " END WHERE {$where}" ) );
 			}
 		} while ( count( $rows ) === self::SCAN_SIZE );
 	}
@@ -393,6 +408,7 @@ final class Schrack_Price_Exclusion_Batch {
 						// Marks are suggestions only. Never copy CSV values into the approval snapshot.
 						$position = (int) $row->position_no;
 						if ( 'pending' === $result && isset( $state['csv']['prices'][ $position ] ) ) {
+							$values['csv_change_percent'] = self::percentage( $product, $state['csv'], $position );
 							if ( '' === $state['csv']['prices'][ $position ] ) {
 								$state['csv']['missing'][] = $position;
 							} elseif ( $state['csv']['currency'] === $product['currency']
@@ -434,16 +450,22 @@ final class Schrack_Price_Exclusion_Batch {
 
 	/** Validate display parameters before an apply request can change any data. */
 	private static function percent_filter( array $input ): array {
-		$min  = self::percent_limit( $input['min_change'] ?? '' );
-		$max  = self::percent_limit( $input['max_change'] ?? '' );
-		$sort = $input['sort_change'] ?? '';
-		if ( null !== $min && null !== $max && $min > $max ) {
-			throw new RuntimeException( 'Variația minimă nu poate depăși variația maximă.' );
+		$bounds = array();
+		foreach ( array( 'change_percent' => 'change', 'csv_change_percent' => 'csv_change' ) as $column => $key ) {
+			$min = self::percent_limit( $input[ 'min_' . $key ] ?? '' );
+			$max = self::percent_limit( $input[ 'max_' . $key ] ?? '' );
+			if ( null !== $min && null !== $max && $min > $max ) {
+				throw new RuntimeException( 'Limita minimă nu poate depăși limita maximă.' );
+			}
+			if ( null !== $min || null !== $max ) {
+				$bounds[ $column ] = compact( 'min', 'max' );
+			}
 		}
-		if ( ! in_array( $sort, array( '', 'asc', 'desc' ), true ) ) {
+		$sort = $input['sort_change'] ?? '';
+		if ( ! in_array( $sort, array( '', 'asc', 'desc', 'csv_asc', 'csv_desc' ), true ) ) {
 			throw new RuntimeException( 'Ordinea de sortare nu este validă.' );
 		}
-		return compact( 'min', 'max', 'sort' );
+		return compact( 'bounds', 'sort' );
 	}
 
 	/** Use identical filtering and stable ordering for the table and all CSV pages. */
@@ -467,15 +489,18 @@ final class Schrack_Price_Exclusion_Batch {
 				$where .= $wpdb->prepare( " AND position_no IN ({$slots})", $positions );
 			}
 		}
-		if ( null !== $range['min'] ) {
-			$where .= $wpdb->prepare( ' AND change_percent >= %f', $range['min'] );
-		}
-		if ( null !== $range['max'] ) {
-			$where .= $wpdb->prepare( ' AND change_percent <= %f', $range['max'] );
+		foreach ( $range['bounds'] as $column => $limits ) {
+			if ( null !== $limits['min'] ) {
+				$where .= $wpdb->prepare( " AND {$column} >= %f", $limits['min'] );
+			}
+			if ( null !== $limits['max'] ) {
+				$where .= $wpdb->prepare( " AND {$column} <= %f", $limits['max'] );
+			}
 		}
 		if ( '' !== $range['sort'] ) {
-			$direction = 'asc' === $range['sort'] ? 'ASC' : 'DESC';
-			$order = "change_percent IS NULL, change_percent {$direction}, position_no";
+			$column = str_starts_with( $range['sort'], 'csv_' ) ? 'csv_change_percent' : 'change_percent';
+			$direction = str_ends_with( $range['sort'], 'asc' ) ? 'ASC' : 'DESC';
+			$order = "{$column} IS NULL, {$column} {$direction}, position_no";
 		}
 		return array( $where, $order );
 	}
@@ -486,6 +511,10 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'approve' !== ( $state['mode'] ?? '' ) || 'ready' !== $state['phase'] || empty( $state['percent_ready'] ) ) {
 			throw new RuntimeException( 'Finalizează previzualizarea ofertelor înainte de export.' );
 		}
+		if ( ( isset( $range['bounds']['csv_change_percent'] ) || str_starts_with( $range['sort'], 'csv_' ) )
+			&& ( ! isset( $state['csv']['prices'] ) || empty( $state['csv_percent_ready'] ) ) ) {
+			throw new RuntimeException( 'Actualizează previzualizarea CSV înainte de export.' );
+		}
 		$scope = $input['scope'] ?? '';
 		$offset = $input['offset'] ?? 0;
 		if ( ! in_array( $scope, array( 'filtered', 'selected' ), true ) || ! is_scalar( $offset )
@@ -495,7 +524,7 @@ final class Schrack_Price_Exclusion_Batch {
 		$offset = (int) $offset;
 		if ( 'selected' === $scope ) {
 			[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
-			$range['min'] = $range['max'] = null;
+			$range['bounds'] = array();
 			[ $where, $order ] = $this->list_query( $state, 'pending', $range, $positions );
 		} else {
 			[ $where, $order ] = $this->list_query( $state, $input['filter'] ?? '', $range );
@@ -546,9 +575,15 @@ final class Schrack_Price_Exclusion_Batch {
 		$total  = 0;
 		$csv = 'ready' === $state['phase'] ? ( $state['csv'] ?? null ) : null;
 		$filter = $input['filter'] ?? '';
-		if ( self::CSV_CHANGED === $filter && ! isset( $csv['prices'] ) ) {
+		if ( ! isset( $csv['prices'] ) ) {
 			// The comparison ends when a different list starts or approval is confirmed.
-			$filter = '';
+			if ( self::CSV_CHANGED === $filter ) {
+				$filter = '';
+			}
+			unset( $range['bounds']['csv_change_percent'] );
+			if ( str_starts_with( $range['sort'], 'csv_' ) ) {
+				$range['sort'] = '';
+			}
 		}
 		$filtered_eligible = array();
 		$eligible = 'ready' === $state['phase'] && 'approve' === $state['mode'] ? $this->eligible_positions( $state ) : array();
@@ -566,8 +601,8 @@ final class Schrack_Price_Exclusion_Batch {
 			$total  = $counts[ $filter ] ?? $state['total'];
 			$column = '';
 			if ( 'approve' === $state['mode'] ) {
-				$column = ',change_percent';
-				if ( self::CSV_CHANGED === $filter || null !== $range['min'] || null !== $range['max'] ) {
+				$column = isset( $csv['prices'] ) ? ',change_percent,csv_change_percent' : ',change_percent';
+				if ( self::CSV_CHANGED === $filter || $range['bounds'] ) {
 					$total = (int) $this->check( $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE {$where}" ) );
 					if ( $eligible && $total ) {
 						$filtered_eligible = array_map( 'intval', $this->check( $wpdb->get_col(
@@ -591,11 +626,12 @@ final class Schrack_Price_Exclusion_Batch {
 					$product['change_percent'] = null === $item->change_percent ? null : (float) $item->change_percent;
 				}
 				$rows[] = array(
-					'position'  => (int) $item->position_no,
-					'code'      => $item->code,
-					'status'    => $item->status,
-					'product'   => $product,
-					'csv_price' => $csv['prices'][ $item->position_no ] ?? null,
+					'position'           => (int) $item->position_no,
+					'code'               => $item->code,
+					'status'             => $item->status,
+					'product'            => $product,
+					'csv_price'          => $csv['prices'][ $item->position_no ] ?? null,
+					'csv_change_percent' => isset( $item->csv_change_percent ) ? (float) $item->csv_change_percent : null,
 				);
 			}
 		}
@@ -620,10 +656,17 @@ final class Schrack_Price_Exclusion_Batch {
 		}
 		$mode = 'bulk_preview' === $op ? ( $input['mode'] ?? '' ) : ( $state['mode'] ?? '' );
 		$range = self::percent_filter( 'approve' === $mode ? $input : array() );
-		if ( ! in_array( $op, array( 'bulk_preview', 'bulk_export' ), true ) && 'approve' === $mode && empty( $state['percent_ready'] ) ) {
-			$this->upgrade_percentages( $state['id'] );
-			$state['percent_ready'] = true;
-			update_option( $key, $state, false );
+		if ( ! in_array( $op, array( 'bulk_preview', 'bulk_export' ), true ) && 'approve' === $mode ) {
+			if ( empty( $state['percent_ready'] ) ) {
+				$this->upgrade_percentages( $state['id'] );
+				$state['percent_ready'] = true;
+				update_option( $key, $state, false );
+			}
+			if ( isset( $state['csv']['prices'] ) && empty( $state['csv_percent_ready'] ) ) {
+				$this->upgrade_percentages( $state['id'], $state['csv'] );
+				$state['csv_percent_ready'] = true;
+				update_option( $key, $state, false );
+			}
 		}
 		if ( 'bulk_status' === $op ) {
 			$view = $this->view( $state, $input, $range );

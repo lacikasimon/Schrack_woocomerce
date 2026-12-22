@@ -725,9 +725,37 @@ review_check( array( 1 ) === $batch['csv']['selected'] && '43.56' === $batch['ro
 $preview_offers( str_replace( 'RON', 'EUR', $header ) . $chosen['lines'][1] . 'DA' );
 $bulk( 'status', $differences );
 review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && 'EUR' === $batch['csv']['currency']
-	&& 'RON' === $batch['rows'][0]['product']['currency'], 'Different currencies are shown separately for manual review' );
+	&& 'RON' === $batch['rows'][0]['product']['currency'] && null === $batch['rows'][0]['csv_change_percent'], 'Different currencies cannot produce a percentage' );
 $preview_offers( $header . str_replace( '21.78', '0.01', $chosen['lines'][1] ) . 'DA' );
 review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && '21.78' === $batch['rows'][0]['product']['new'], 'Changed price is neither imported nor checked' );
+
+// Compare the saved proposal with the CSV amount independently of the shop price and the file's percentage.
+$preview_offers( $header . implode( "\n", array(
+	'CSV-OFFER-002,1,43.56,999,Test,DA', 'CSV-OFFER-003,1,"14,520",999,Test,DA',
+	'CSV-OFFER-004,1,21.780,999,Test,DA', 'CSV-OFFER-005,1,0,999,Test,DA',
+	'CSV-OFFER-006,1,10,999,Test,NU', 'CSV-OFFER-007,1,0.000000000000000000000000000000000001,999,Test,DA',
+	'CSV-OFFER-008,1,14.52,999,Test,DA',
+) ) );
+review_check( array( -50.0, 50.0, 0.0, null, null, null, 50.0 ) === array_column( $batch['rows'], 'csv_change_percent' )
+	&& -50.0 === $batch['rows'][1]['product']['change_percent'] && array( 3 ) === $batch['csv']['selected'], 'Signed CSV differences, zero, non-comparable rows and independent shop change' );
+foreach ( array( 'csv_asc' => array( 1, 3, 2, 7, 4, 5, 6 ), 'csv_desc' => array( 2, 7, 3, 1, 4, 5, 6 ) ) as $sort => $expected ) {
+	$bulk( 'status', array( 'sort_change' => $sort ) );
+	review_check( $expected === array_column( $batch['rows'], 'position' ), 'CSV sort breaks ties by position and puts unavailable differences last' );
+}
+$bulk( 'status', array( 'min_csv_change' => '0', 'max_csv_change' => '0' ) );
+review_check( array( 3 ) === $batch['filtered_eligible'], 'Exactly zero CSV difference excludes missing bases' );
+$bulk( 'status', array( 'max_csv_change' => '-50,0' ) );
+review_check( array( 1 ) === $batch['filtered_eligible'], 'Negative upper bound is inclusive' );
+$combined = $differences + array( 'min_csv_change' => '+50,000000', 'max_csv_change' => '50', 'min_change' => '0', 'sort_change' => 'csv_desc' );
+$bulk( 'status', $combined );
+review_check( array( 7 ) === $batch['filtered_eligible'] && 'CSV-OFFER-008' === $cells( $export_offers( $combined )['lines'][0] )[0], 'CSV and shop ranges combine with the result filter for selection and export' );
+$hidden_csv = $export_offers( array( 'scope' => 'selected', 'selected' => '[1,3,7]' ) + $combined );
+review_check( array( 'CSV-OFFER-008', 'CSV-OFFER-004', 'CSV-OFFER-002' ) === array_column( array_map( $cells, $hidden_csv['lines'] ), 0 ), 'Export of selected rows ignores both ranges but keeps the CSV sort' );
+foreach ( array( array( 'min_csv_change' => '1', 'max_csv_change' => '0' ), array( 'min_csv_change' => '2%' ),
+	array( 'max_csv_change' => array( 1 ) ), array( 'sort_change' => 'csv_bad' ) ) as $bad_filter ) {
+	$bad_list( 'status', $bad_filter );
+	$bad_list( 'apply', $bad_filter + $confirm_offers );
+}
 
 $marked = array_merge( $first_csv['lines'], $last_csv['lines'] );
 foreach ( array( 1 => 'da', 2 => '0', 3 => 'NEM', 26 => ' Igen ', 100 => 'x', 105 => '1' ) as $position => $marker ) {
@@ -762,7 +790,8 @@ foreach ( array_slice( array_merge( $first_csv['lines'], $last_csv['lines'] ), 5
 }
 $preview_offers( $header . implode( "\r\n", $compare ) );
 review_check( array( 2 ) === $batch['csv']['selected'] && array( 4, 5 ) === $batch['csv']['missing']
-	&& null === $batch['rows'][2]['csv_price'] && '' === $batch['rows'][4]['csv_price'], 'Missing, invalid and unmarked amounts stay out of the changed-price filter' );
+	&& null === $batch['rows'][2]['csv_price'] && '' === $batch['rows'][4]['csv_price']
+	&& array_fill( 0, 6, null ) === array_slice( array_column( $batch['rows'], 'csv_change_percent' ), 2, 6 ), 'Missing, invalid, duplicate, excluded and unmarked amounts have no CSV percentage' );
 $bulk( 'status', $differences + array( 'restore' => 'yes', 'sort_change' => 'desc' ) );
 $positions = array_merge( array( 1 ), range( 9, 108 ) );
 review_check( $batch['csv']['can_compare'] && ! isset( $batch['csv']['prices'] ) && ! isset( $batch['state']['csv'] )
@@ -779,6 +808,17 @@ review_check( 100 === count( $filtered['lines'] ) && 1 === count( $tail['lines']
 	&& '29.04' === $cells( $tail['lines'][0] )[2] && '' === $cells( $tail['lines'][0] )[5], 'Filtered export uses recalculated proposals, never the old CSV amount or mark' );
 update_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, $quote_before );
 $key = 'schrack_exclusion_batch_' . $user;
+$old_preview = get_option( $key );
+// Simulate an existing 0.1.179 preview after the live quote has changed again.
+unset( $old_preview['csv_percent_ready'] );
+update_option( $key, $old_preview, false );
+$wpdb->update( $wpdb->prefix . 'schrack_price_exclusion_list', array( 'csv_change_percent' => null ), array( 'owner_id' => $user, 'job_id' => $old_preview['id'] ) );
+$bulk( 'status', $differences + array( 'sort_change' => 'csv_asc', 'page' => 5 ) );
+review_check( 101 === $batch['total'] && 1 === $batch['rows'][0]['position'] && 33.333333 === $batch['rows'][0]['csv_change_percent']
+	&& 60.0 === $batch['rows'][0]['product']['change_percent'], 'CSV backfill uses frozen prices and sorts across pages' );
+$bulk( 'status', $differences + array( 'min_csv_change' => '0', 'max_csv_change' => '20', 'sort_change' => 'csv_asc' ) );
+review_check( range( 9, 108 ) === $batch['filtered_eligible'] && 108 === $batch['rows'][0]['position']
+	&& 100 === $batch['total'] && 4 === $batch['pages'], 'CSV filter covers all batches and correctly reorders prices' );
 $old_preview = get_option( $key );
 unset( $old_preview['csv']['prices'] );
 update_option( $key, $old_preview, false );

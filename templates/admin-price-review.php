@@ -78,22 +78,29 @@ defined( 'ABSPATH' ) || exit;
 			<dl class="spr-counts" data-list-counts></dl>
 			<p data-list-dirty hidden>Lista sau operația diferă de previzualizare. Rulează o previzualizare nouă înainte de confirmare.</p>
 			<form class="spr-controls" data-change-filter hidden>
-				<label>Variație minimă (%)
-					<input type="text" name="min_change" inputmode="decimal" placeholder="−10" maxlength="23" autocomplete="off">
-				</label>
-				<label>Variație maximă (%)
-					<input type="text" name="max_change" inputmode="decimal" placeholder="10" maxlength="23" autocomplete="off">
-				</label>
-				<button type="submit" class="button">Filtrează</button>
-				<button type="button" class="button-link" data-list="reset-change">Resetează variația</button>
+				<fieldset>
+					<legend>Variație față de prețul din magazin (%)</legend>
+					<label>Min. <input type="text" name="min_change" inputmode="decimal" placeholder="−10" maxlength="23" autocomplete="off"></label>
+					<label>Max. <input type="text" name="max_change" inputmode="decimal" placeholder="10" maxlength="23" autocomplete="off"></label>
+				</fieldset>
+				<fieldset data-csv-range hidden>
+					<legend>Diferență față de oferta din CSV (%)</legend>
+					<label>Min. <input type="text" name="min_csv_change" inputmode="decimal" placeholder="−5" maxlength="23" autocomplete="off"></label>
+					<label>Max. <input type="text" name="max_csv_change" inputmode="decimal" placeholder="5" maxlength="23" autocomplete="off"></label>
+				</fieldset>
 				<label>Ordine
 					<select name="sort_change">
 						<option value="">Ordinea din listă</option>
-						<option value="asc">Variație crescătoare</option>
-						<option value="desc">Variație descrescătoare</option>
+						<option value="asc">Variație magazin crescătoare</option>
+						<option value="desc">Variație magazin descrescătoare</option>
+						<option value="csv_asc" hidden>Diferență CSV crescătoare</option>
+						<option value="csv_desc" hidden>Diferență CSV descrescătoare</option>
 					</select>
 				</label>
+				<button type="submit" class="button">Filtrează</button>
+				<button type="button" class="button-link" data-list="reset-change">Resetează variația</button>
 				<span role="status" data-change-summary></span>
+				<span class="description" data-csv-explanation hidden>Diferența CSV arată cu cât a crescut sau a scăzut oferta față de prețul din fișier. „—” indică o ofertă nemarcată, un preț lipsă sau nevalid, un preț CSV zero ori monede diferite.</span>
 			</form>
 			<div class="spr-controls" data-offer-selection hidden>
 				<strong role="status" data-selected-count></strong>
@@ -133,7 +140,8 @@ defined( 'ABSPATH' ) || exit;
 						<th data-offer-column data-current-price hidden>Preț actual</th>
 						<th data-csv-price hidden>Preț propus în CSV</th>
 						<th data-offer-column data-proposed-price hidden>Preț nou propus</th>
-						<th data-offer-column hidden>Variație (%)</th>
+						<th data-csv-percent hidden>Diferență CSV (%)</th>
+						<th data-offer-column data-shop-percent hidden>Variație (%)</th>
 						<th>Rezultat</th>
 					</tr></thead>
 					<tbody></tbody>

@@ -1538,8 +1538,15 @@
 #schrack-price-review .spe-saved { color: #00733e; }
 #schrack-price-review [data-list-results] .spr-table { max-height: 480px; }
 #schrack-price-review [data-list-results] .spe-offers { min-width: 1080px; }
-#schrack-price-review [data-change-filter] { background: #f6f7f7; padding: 12px; }
-#schrack-price-review [data-change-filter] input { width: 8em; }
+#schrack-price-review [data-list-results] .spe-comparison { min-width: 1190px; }
+#schrack-price-review [data-change-filter] { background: #f6f7f7; padding: 12px; align-items: flex-end; gap: 12px 20px; }
+#schrack-price-review [data-change-filter] fieldset { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+#schrack-price-review [data-change-filter] legend { font-weight: 600; margin-bottom: 6px; }
+#schrack-price-review [data-change-filter] input { width: 7em; }
+#schrack-price-review [data-change-filter] select { display: block; margin-top: 6px; }
+#schrack-price-review [data-change-filter] .button-link,
+#schrack-price-review [data-change-summary] { padding-bottom: 6px; }
+#schrack-price-review [data-csv-explanation] { flex-basis: 100%; }
 #schrack-price-review [data-change-summary] { font-weight: 600; }
 #schrack-price-review [data-list-results] th { position: sticky; top: 0; background: #fff; }
 #schrack-price-review [data-list-results] .spe-check { width: 2rem; text-align: center; }
