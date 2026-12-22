@@ -1548,6 +1548,13 @@
 #schrack-price-review [data-change-summary] { padding-bottom: 6px; }
 #schrack-price-review [data-csv-explanation] { flex-basis: 100%; }
 #schrack-price-review [data-change-summary] { font-weight: 600; }
+#schrack-price-review [data-changed-exports] {
+	flex-basis: 100%;
+	border-top: 1px solid var(--schrack-border);
+	padding-top: 12px;
+	margin: 2px 0 0;
+}
+#schrack-price-review [data-changed-exports] .description { flex-basis: 100%; }
 #schrack-price-review [data-list-results] th { position: sticky; top: 0; background: #fff; }
 #schrack-price-review [data-list-results] .spe-check { width: 2rem; text-align: center; }
 #schrack-price-review [data-list-results] .spe-check input { margin: 0; }

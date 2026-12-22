@@ -112,9 +112,14 @@ defined( 'ABSPATH' ) || exit;
 			<div class="spr-controls" data-offer-export hidden>
 				<button type="button" class="button" data-list="export-filtered">Exportă produsele filtrate (CSV)</button>
 				<button type="button" class="button" data-list="export-selected">Exportă produsele selectate (CSV)</button>
-				<button type="button" class="button" data-list="export-changed" hidden>Exportă ofertele modificate (CSV)</button>
 				<span class="description">Exporturile includ toate paginile, în ordinea afișată. Exportul selecției include și produsele bifate care sunt ascunse de filtre. Coloana „Aprobare” este inițial goală.</span>
-				<span class="description" data-changed-export-help hidden>Raportul ofertelor modificate include toate ofertele marcate în CSV al căror preț propus sau monedă s-a schimbat, indiferent de filtre și de selecția curentă. Scrie DA în „Aprobare nouă” pentru a selecta prețul din „Preț propus acum” la următoarea previzualizare.</span>
+				<div class="spr-controls" data-changed-exports hidden role="group" aria-labelledby="spe-changed-title">
+					<strong id="spe-changed-title">Exportă ofertele modificate (CSV)</strong>
+					<button type="button" class="button" data-list="export-changed">Toate · <span data-count-export></span></button>
+					<button type="button" class="button" data-list="export-changed-filtered">Doar cele filtrate · <span data-count-export></span></button>
+					<button type="button" class="button" data-list="export-changed-selected">Doar cele selectate · <span data-count-export></span></button>
+					<span class="description">Se exportă doar ofertele marcate în CSV pentru care s-a schimbat prețul propus sau moneda. Selecția include și ofertele bifate ascunse de filtre. Scrie DA în coloana goală „Aprobare nouă” pentru a selecta „Preț propus acum” la următoarea previzualizare.</span>
+				</div>
 				<span role="status" data-offer-export-status></span>
 				<a data-offer-download hidden></a>
 			</div>

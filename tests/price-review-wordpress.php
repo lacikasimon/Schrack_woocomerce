@@ -660,6 +660,8 @@ $export_offers = static function ( array $params = array() ) use ( &$batch, $rev
 };
 $cells = static fn( string $line ): array => str_getcsv( $line, ',', '"', '' );
 $changed_scope = array( 'scope' => 'changed' );
+$changed_filtered = array( 'scope' => 'changed-filtered' );
+$changed_selected = array( 'scope' => 'changed-selected' );
 $preview_offers( "00000042\n" . Schrack_Price_Exclusions::csv_cell( '=TEST,"CSV"' ) . "\nXC150512--\nCANNOT-EDIT\nNOT-FOUND\n00000042\nSHARED-CODE" );
 add_filter( 'map_meta_cap', $restrict, 10, 4 );
 $report = $export_offers();
@@ -683,6 +685,8 @@ for ( $i = 1; $i <= 111; ++$i ) {
 $preview_offers( implode( "\n", $csv_codes ) );
 $before = $batch;
 $bad_list( 'export', $changed_scope );
+$bad_list( 'export', $changed_filtered );
+$bad_list( 'export', $changed_selected + array( 'selected' => '[1]' ) );
 $bad_list( 'export', array( 'scope' => 'all' ) );
 $bad_list( 'export', array( 'scope' => 'filtered', 'revision' => 0 ) );
 $bad_list( 'export', array( 'scope' => 'filtered', 'offset' => -1 ) );
@@ -766,8 +770,13 @@ foreach ( array( array( 'min_csv_change' => '1', 'max_csv_change' => '0' ), arra
 }
 
 $bad_list( 'export', $changed_scope + array( 'revision' => 0 ) );
+$bad_list( 'export', $changed_filtered + array( 'revision' => 0 ) );
+foreach ( array( null, '[]', '[1,1]', '[1,8]', '["1"]' ) as $invalid ) {
+	$bad_list( 'export', $changed_selected + array( 'selected' => $invalid ) );
+}
 wp_set_current_user( $second_user );
 $bad_list( 'export', $changed_scope );
+$bad_list( 'export', $changed_selected + array( 'selected' => '[1]' ) );
 wp_set_current_user( $user );
 $before = $batch;
 $changed_csv = $export_offers( $changed_scope + array( 'filter' => 'missing', 'selected' => '[3]', 'new' => '0.01' ) + $combined );
@@ -777,6 +786,16 @@ review_check( 'SKU,Preț propus inițial (RON),Preț propus acum (RON),Diferenț
 	&& array( '50', '50', '-50', '', '' ) === array_column( $changed_lines, 3 )
 	&& array( 'CSV-OFFER-002', '43.56', '21.78', '-50', '' ) === $changed_lines[2]
 	&& '0' === $changed_lines[3][1] && array_fill( 0, 5, '' ) === array_column( $changed_lines, 4 ), 'Only changed marked offers, sorted across filters with fresh blank marks and original CSV bases' );
+$subset = $export_offers( $changed_filtered + $combined );
+review_check( $changed_csv['header'] === $subset['header'] && array( $changed_csv['lines'][1] ) === $subset['lines'],
+	'Filtered changes combine both percentage ranges and keep the fresh approval column' );
+review_check( ! $export_offers( $changed_filtered + array( 'filter' => 'missing' ) )['lines']
+	&& ! $export_offers( $changed_filtered + array( 'min_csv_change' => '0', 'max_csv_change' => '0' ) )['lines'],
+	'An incompatible status or a range matching only unchanged offers exports no changes' );
+$subset = $export_offers( $changed_selected + array( 'selected' => '[1,3,7,5]' ) + $combined );
+review_check( $changed_csv['header'] === $subset['header'] && array_slice( $changed_csv['lines'], 1, 2 ) === $subset['lines']
+	&& ! $export_offers( $changed_selected + array( 'selected' => '[3,5]' ) )['lines'],
+	'Selected changes keep hidden choices in sort order and exclude unchanged and unmarked rows' );
 $bulk( 'status', $combined );
 review_check( $batch === $before, 'Reapproval export leaves preview and selections intact' );
 $again = "\xEF\xBB\xBF" . $changed_csv['header'] . "\r\n" . implode( "\r\n", $changed_csv['lines'] );
@@ -844,6 +863,15 @@ $changed_page = $export_offers( $changed_request );
 $changed_tail = $export_offers( $changed_request + array( 'offset' => $changed_page['next'] ) );
 review_check( 100 === $changed_page['next'] && 100 === count( $changed_page['lines'] ) && ! $changed_tail['next']
 	&& $changed_page['header'] === $changed_tail['header'] && array( 'CSV-OFFER-004,21.78,29.04,33.333333,' ) === $changed_tail['lines'], 'Changed report spans CSV pages and preserves the exact signed CSV percentage' );
+$bad_list( 'export', $changed_selected + array( 'selected' => '[1,7]' ) );
+foreach ( array(
+	$changed_filtered + array( 'filter' => 'pending', 'min_csv_change' => '0' ),
+	$changed_selected + array( 'filter' => 'missing', 'selected' => wp_json_encode( array_merge( $positions, array( 2, 3 ) ) ) ),
+) as $params ) {
+	$page = $export_offers( $params + $changed_request );
+	$tail = $export_offers( $params + $changed_request + array( 'offset' => $page['next'] ) );
+	review_check( $changed_page === $page && $changed_tail === $tail, 'Both changed subsets span all pages in preview order without unrelated offers' );
+}
 update_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, $quote_before );
 $key = 'schrack_exclusion_batch_' . $user;
 $old_preview = get_option( $key );

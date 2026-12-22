@@ -24,6 +24,11 @@
 	const rangeDirty = () => view?.state.mode === 'approve' && Object.entries(rangeInput()).some(([key, value]) => value !== range[key]);
 	const pageCheck = get('[data-select-page]');
 	const selected = new Set();
+	const exportNames = {
+		filtered: 'filtrate', selected: 'selectate', changed: 'modificate',
+		'changed-filtered': 'modificate-filtrate', 'changed-selected': 'modificate-selectate'
+	};
+	let changedOffers = new Set();
 	const exportStatus = get('[data-offer-export-status]');
 	const download = get('[data-offer-download]');
 	const error = get('[data-list-error]');
@@ -54,6 +59,16 @@
 	const dirty = () => view?.state.id && (original !== codes.value || view.state.mode !== mode.value);
 	const operations = { exclude: 'Excludere', include: 'Reincludere', approve: 'Aprobarea ofertelor' };
 
+	function exportCounts() {
+		return {
+			filtered: view.total,
+			selected: selected.size,
+			changed: changedOffers.size,
+			'changed-filtered': view.filtered_eligible.reduce((n, pos) => n + Number(changedOffers.has(pos)), 0),
+			'changed-selected': view.csv?.changed.reduce((n, pos) => n + Number(selected.has(pos)), 0) || 0
+		};
+	}
+
 	function selectionControls(locked) {
 		const ready = view?.state.mode === 'approve' && view.state.phase === 'ready';
 		get('[data-offer-selection]').hidden = !ready;
@@ -77,12 +92,13 @@
 		control('select-filtered').textContent = 'Selectează doar ofertele filtrate (' + matches.length + ')';
 		control('select-all').disabled = locked || selected.size === view.eligible.length;
 		control('clear-selection').disabled = locked || !selected.size;
-		control('export-filtered').disabled = locked || !view.total;
-		control('export-selected').disabled = locked || !selected.size;
-		const changedCount = view.csv?.changed.length || 0;
-		control('export-changed').hidden = get('[data-changed-export-help]').hidden = !view.csv?.can_compare;
-		control('export-changed').disabled = locked || !changedCount;
-		control('export-changed').textContent = 'Exportă ofertele modificate (CSV) · ' + changedCount;
+		get('[data-changed-exports]').hidden = !view.csv?.can_compare;
+		for (const [scope, count] of Object.entries(exportCounts())) {
+			const button = control('export-' + scope);
+			button.disabled = locked || !count;
+			const counter = button.querySelector('[data-count-export]');
+			if (counter) counter.textContent = count;
+		}
 		control('apply').disabled = locked || !selected.size;
 		control('apply').textContent = 'Aprobă prețurile selectate (' + selected.size + ')';
 		get('[data-selected-count]').textContent = 'Selectate: ' + selected.size + ' din ' + view.eligible.length
@@ -203,7 +219,7 @@
 		get('[data-list-counts]').replaceChildren(summary);
 
 		const body = document.createDocumentFragment();
-		const changedOffers = new Set(view.csv?.changed);
+		changedOffers = new Set(view.csv?.changed);
 		for (const row of view.rows) {
 			const tr = document.createElement('tr');
 			const p = row.product;
@@ -304,8 +320,8 @@
 		busy = true;
 		controls();
 		const data = requestData('export', { scope, filter: displayedFilter, ...range });
-		if (scope === 'selected') data.set('selected', JSON.stringify([...selected]));
-		const total = { filtered: view.total, selected: selected.size, changed: view.csv?.changed.length }[scope];
+		if (scope === 'selected' || scope === 'changed-selected') data.set('selected', JSON.stringify([...selected]));
+		const total = exportCounts()[scope];
 		const parts = ['\uFEFF'];
 		let count = 0, skipped = 0, header = '', offset = 0;
 		try {
@@ -333,8 +349,7 @@
 			if (count + skipped !== total) throw new Error('Lista este incompletă. Reia previzualizarea.');
 			exportStatus.textContent = 'Produse exportate: ' + count + (skipped ? ' · Poziții omise (duplicate, fără produs unic sau fără acces): ' + skipped : '');
 			if (!count) return;
-			const name = { filtered: 'filtrate', selected: 'selectate', changed: 'modificate' }[scope];
-			download.download = 'schrack-oferte-' + name + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+			download.download = 'schrack-oferte-' + exportNames[scope] + '-' + new Date().toISOString().slice(0, 10) + '.csv';
 			download.href = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
 			download.textContent = download.download;
 			download.hidden = false;
@@ -436,7 +451,7 @@
 		}
 	});
 	root.addEventListener('input', clearExport);
-	for (const scope of ['filtered', 'selected', 'changed']) {
+	for (const scope of Object.keys(exportNames)) {
 		control('export-' + scope).addEventListener('click', () => exportPreview(scope));
 	}
 	codes.addEventListener('input', controls);

@@ -492,7 +492,8 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( self::CSV_CHANGED === $filter ) {
 			// A changed proposal is still pending. Only use the saved marks for this job.
 			$filter = 'pending';
-			$positions = isset( $state['csv']['prices'] ) ? $state['csv']['changed'] : array();
+			$changed = isset( $state['csv']['prices'] ) ? $state['csv']['changed'] : array();
+			$positions = null === $positions ? $changed : array_values( array_intersect( $changed, $positions ) );
 		}
 		if ( '' !== $filter ) {
 			$where .= $wpdb->prepare( ' AND status=%s', $filter );
@@ -527,15 +528,20 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'approve' !== ( $state['mode'] ?? '' ) || 'ready' !== $state['phase'] || empty( $state['percent_ready'] ) ) {
 			throw new RuntimeException( 'Finalizează previzualizarea ofertelor înainte de export.' );
 		}
-		$scope = $input['scope'] ?? '';
-		$changed = 'changed' === $scope;
+		[ $scope, $changed ] = match ( $input['scope'] ?? '' ) {
+			'filtered'         => array( 'filtered', false ),
+			'selected'         => array( 'selected', false ),
+			'changed'          => array( 'all', true ),
+			'changed-filtered' => array( 'filtered', true ),
+			'changed-selected' => array( 'selected', true ),
+			default            => throw new RuntimeException( 'Cererea de export nu este validă.' ),
+		};
 		if ( ( $changed || isset( $range['bounds']['csv_change_percent'] ) || str_starts_with( $range['sort'], 'csv_' ) )
 			&& ( ! isset( $state['csv']['prices'] ) || empty( $state['csv_percent_ready'] ) ) ) {
 			throw new RuntimeException( 'Actualizează previzualizarea CSV înainte de export.' );
 		}
 		$offset = $input['offset'] ?? 0;
-		if ( ! in_array( $scope, array( 'filtered', 'selected', 'changed' ), true ) || ! is_scalar( $offset )
-			|| ! preg_match( '/^\d{1,5}$/D', (string) $offset ) || (int) $offset >= $state['total'] ) {
+		if ( ! is_scalar( $offset ) || ! preg_match( '/^\d{1,5}$/D', (string) $offset ) || (int) $offset >= $state['total'] ) {
 			throw new RuntimeException( 'Cererea de export nu este validă.' );
 		}
 		$offset = (int) $offset;
@@ -544,10 +550,17 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'filtered' !== $scope ) {
 			// Keep the preview sort order, including for changes hidden by active filters.
 			$range['bounds'] = array();
-			$filter = $changed ? self::CSV_CHANGED : 'pending';
+			$filter = 'pending';
 			if ( 'selected' === $scope ) {
 				[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
 			}
+		}
+		if ( $changed ) {
+			// A status other than pending cannot match a changed, eligible offer.
+			if ( ! in_array( $filter, array( '', 'pending', self::CSV_CHANGED ), true ) ) {
+				$positions = array();
+			}
+			$filter = self::CSV_CHANGED;
 		}
 		[ $where, $order ] = $this->list_query( $state, $filter, $range, $positions );
 		$percent_column = $changed ? 'csv_change_percent' : 'change_percent';
