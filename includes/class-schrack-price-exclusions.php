@@ -16,7 +16,7 @@ final class Schrack_Price_Exclusions {
 		return $basis['error'] ?: Schrack_Price_Approval::hold( $id, $basis );
 	}
 
-	/** Shared by the one-column restore lists and the automatic exclusion report. */
+	/** Shared by the one-column restore lists and the price reports. */
 	public static function csv_cell( string $value ): string {
 		// Escape spreadsheet formula prefixes, including the escape marker itself.
 		if ( preg_match( "/^['=+@-]/", $value ) ) {
@@ -25,6 +25,11 @@ final class Schrack_Price_Exclusions {
 			return $value;
 		}
 		return '"' . str_replace( '"', '""', $value ) . '"';
+	}
+
+	/** Preserve zero and the stored decimal precision. Leave unavailable prices blank. */
+	public static function csv_price( ?string $price ): string {
+		return preg_match( '/^\d+(?:\.\d+)?$/D', $price ?? '' ) ? $price : '';
 	}
 
 	/** Filter just the price request. Stock shares the product batch and its cursor. */

@@ -18,6 +18,8 @@
 		|| range.max_change !== limit(maxChange) || range.sort_change !== sortChange.value);
 	const pageCheck = get('[data-select-page]');
 	const selected = new Set();
+	const exportStatus = get('[data-offer-export-status]');
+	const download = get('[data-offer-download]');
 	const error = get('[data-list-error]');
 	const progress = get('[data-list-progress]');
 	const decimals = Number(root.closest('#schrack-price-review').dataset.decimals);
@@ -49,6 +51,7 @@
 	function selectionControls(locked) {
 		const ready = view?.state.mode === 'approve' && view.state.phase === 'ready';
 		get('[data-offer-selection]').hidden = !ready;
+		get('[data-offer-export]').hidden = !ready;
 		pageCheck.closest('th').hidden = !ready;
 		if (!ready) return;
 		const boxes = root.querySelectorAll('[data-offer-position]');
@@ -69,6 +72,8 @@
 		control('select-filtered').textContent = 'Selectează doar ofertele filtrate (' + matches.length + ')';
 		control('select-all').disabled = locked || selected.size === view.eligible.length;
 		control('clear-selection').disabled = locked || !selected.size;
+		control('export-filtered').disabled = locked || !view.total;
+		control('export-selected').disabled = locked || !selected.size;
 		control('apply').disabled = locked || !selected.size;
 		control('apply').textContent = 'Aprobă prețurile selectate (' + selected.size + ')';
 		get('[data-selected-count]').textContent = 'Selectate: ' + selected.size + ' din ' + view.eligible.length
@@ -208,19 +213,96 @@
 		else if (running && active()) timer = setTimeout(() => send('step'), 200);
 	}
 
+	function clearExport() {
+		if (download.href) URL.revokeObjectURL(download.href);
+		download.hidden = true;
+		download.removeAttribute('href');
+		exportStatus.textContent = '';
+	}
+
+	function requestData(action, params) {
+		return new URLSearchParams({
+			action: 'schrack_price_review', nonce: root.closest('#schrack-price-review').dataset.nonce,
+			operation: 'bulk_' + action, job: view?.state.id || '', revision: view?.state.revision || 0,
+			...params
+		});
+	}
+
+	async function readResult(response) {
+		const result = await response.json();
+		if (!response.ok || !result.success) throw new Error(result?.data?.message || 'Cerere refuzată.');
+		return result.data;
+	}
+
+	function finishRequest(focused) {
+		busy = false;
+		controls();
+		if (document.activeElement === document.body && root.contains(focused) && !focused.disabled && !focused.hidden) {
+			focused.focus({ preventScroll: true });
+		}
+		schedule();
+	}
+
+	async function exportPreview(scope) {
+		if (busy || running || document.hidden || control('export-' + scope).disabled) return;
+		const focused = document.activeElement;
+		clearTimeout(timer);
+		clearExport();
+		busy = true;
+		controls();
+		const data = requestData('export', { scope, filter: displayedFilter, ...range });
+		if (scope === 'selected') data.set('selected', JSON.stringify([...selected]));
+		const total = scope === 'selected' ? selected.size : view.total;
+		const parts = ['\uFEFF'];
+		let count = 0, skipped = 0, header = '', offset = 0;
+		try {
+			do {
+				exportStatus.textContent = 'Se pregătește CSV-ul… ' + offset + ' / ' + total;
+				while (document.hidden) await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
+				data.set('offset', offset);
+				const response = await fetch(window.ajaxurl, { method: 'POST', credentials: 'same-origin', body: data });
+				const page = await readResult(response);
+				if (page.lines.length) {
+					if (header && header !== page.header) throw new Error('Moneda s-a schimbat. Reia previzualizarea.');
+					if (!header) {
+						header = page.header;
+						parts.push(header + '\r\n');
+					}
+					parts.push(page.lines.join('\r\n') + '\r\n');
+				}
+				count += page.lines.length;
+				skipped += page.skipped;
+				if (page.next && (page.next <= offset || page.next !== count + skipped || page.next >= total)) {
+					throw new Error('Lista s-a schimbat.');
+				}
+				offset = page.next;
+			} while (offset);
+			if (count + skipped !== total) throw new Error('Lista este incompletă. Reia previzualizarea.');
+			exportStatus.textContent = 'Produse exportate: ' + count + (skipped ? ' · Poziții omise (duplicate, fără produs unic sau fără acces): ' + skipped : '');
+			if (!count) return;
+			const name = scope === 'selected' ? 'selectate' : 'filtrate';
+			download.download = 'schrack-oferte-' + name + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+			download.href = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
+			download.textContent = download.download;
+			download.hidden = false;
+			download.click();
+		} catch (err) {
+			exportStatus.textContent = (err.message || 'Conexiune întreruptă.') + ' Fișierul nu a fost generat. Reia exportul.';
+		} finally {
+			finishRequest(focused);
+		}
+	}
+
 	async function send(action, page = view?.page || 1, requestedRange = range) {
 		if (busy || document.hidden) return;
 		const focused = document.activeElement;
 		clearTimeout(timer);
+		clearExport();
 		busy = true;
 		controls();
 		if (action === 'preview') progress.textContent = 'Se pregătește previzualizarea listei…';
 		if (action === 'apply') progress.textContent = 'Se verifică și se salvează modificările…';
-		const data = new URLSearchParams({
-			action: 'schrack_price_review', nonce: root.closest('#schrack-price-review').dataset.nonce,
-			operation: 'bulk_' + action, job: view?.state.id || '', revision: view?.state.revision || 0,
-			mode: mode.value, page, filter: filter.value, ...requestedRange
-		});
+		const data = requestData(action, { mode: mode.value, page, filter: filter.value, ...requestedRange });
 		if (action === 'preview') data.set('codes', codes.value);
 		if (action === 'apply') {
 			data.set('confirm', 'yes');
@@ -232,9 +314,7 @@
 		try {
 			const response = await fetch(window.ajaxurl, { method: 'POST', credentials: 'same-origin', body: data });
 			denied = response.status === 401 || response.status === 403;
-			const result = await response.json();
-			if (!response.ok || !result.success) throw new Error(result?.data?.message || 'Cerere refuzată.');
-			const next = result.data;
+			const next = await readResult(response);
 			// A failed refresh must never let a new filter select rows from the old result.
 			range = requestedRange;
 			displayedFilter = data.get('filter');
@@ -266,12 +346,7 @@
 			failures = denied ? 0 : failures + 1;
 			error.textContent = (err.message || 'Conexiune întreruptă.') + (denied ? '' : ' Se verifică starea. Operația nu se repetă automat.');
 		} finally {
-			busy = false;
-			controls();
-			if (document.activeElement === document.body && root.contains(focused) && !focused.disabled && !focused.hidden) {
-				focused.focus({ preventScroll: true });
-			}
-			schedule();
+			finishRequest(focused);
 		}
 	}
 
@@ -294,6 +369,9 @@
 			schedule();
 		}
 	});
+	root.addEventListener('input', clearExport);
+	control('export-filtered').addEventListener('click', () => exportPreview('filtered'));
+	control('export-selected').addEventListener('click', () => exportPreview('selected'));
 	codes.addEventListener('input', controls);
 	mode.addEventListener('change', controls);
 	function validateRange() {
@@ -337,15 +415,18 @@
 		controls();
 	});
 	control('select-all').addEventListener('click', () => {
+		clearExport();
 		for (const position of view.eligible) selected.add(position);
 		controls();
 	});
 	control('select-filtered').addEventListener('click', () => {
+		clearExport();
 		selected.clear();
 		for (const position of view.filtered_eligible) selected.add(position);
 		controls();
 	});
 	control('clear-selection').addEventListener('click', () => {
+		clearExport();
 		selected.clear();
 		controls();
 	});

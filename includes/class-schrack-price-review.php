@@ -242,7 +242,7 @@ final class Schrack_Price_Review {
 			$price = (string) get_post_meta( $id, '_price', true );
 			$lines[] = implode( ',', array(
 				Schrack_Price_Exclusions::csv_cell( '' !== $code ? $code : '#' . $id ),
-				preg_match( '/^\d+(?:\.\d+)?$/D', $price ) ? $price : '',
+				Schrack_Price_Exclusions::csv_price( $price ),
 				Schrack_Price_Exclusions::csv_cell( $reason ),
 			) );
 		}
@@ -567,7 +567,7 @@ final class Schrack_Price_Review {
 		}
 		$lock = 'schrack-price-' . md5( DB_NAME . $wpdb->prefix );
 		// The catalog preview and code-list panel can request their initial status together.
-		$wait = in_array( $op, array( 'status', 'bulk_status' ), true ) ? 3 : 0;
+		$wait = in_array( $op, array( 'status', 'bulk_status', 'bulk_export' ), true ) ? 3 : 0;
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,%d)', $lock, $wait ) ) ) {
 			throw new RuntimeException( 'Un lot este în curs. Verifică din nou starea.' );
 		}
@@ -576,7 +576,7 @@ final class Schrack_Price_Review {
 			if ( in_array( $op, array( 'exclude', 'include' ), true ) ) {
 				return array( 'product' => $this->change_exclusion( $input ) );
 			}
-			if ( in_array( $op, array( 'bulk_status', 'bulk_preview', 'bulk_step', 'bulk_apply' ), true ) ) {
+			if ( in_array( $op, array( 'bulk_status', 'bulk_preview', 'bulk_step', 'bulk_apply', 'bulk_export' ), true ) ) {
 				return ( new Schrack_Price_Exclusion_Batch() )->request(
 					$input, $this->change_exclusion(...), $this->list_offer(...),
 					fn( int $id, string $snapshot ): bool => $this->approve( $id, array(), $snapshot )

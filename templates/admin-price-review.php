@@ -61,7 +61,7 @@ defined( 'ABSPATH' ) || exit;
 		<p class="description" data-manual-help>Previzualizarea nu modifică produsele. Excluderea și reincluderea schimbă doar excluderea manuală. Prețurile, stocul și cerințele de aprobare rămân neschimbate.</p>
 		<div class="spr-approval" data-approval-help hidden>
 			<strong>Aprobarea va modifica prețurile de vânzare și costurile doar pentru produsele selectate.</strong>
-			<p>Poți folosi și raportul CSV al excluderilor automate. Se citesc doar codurile. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și variația față de prețul actual înainte de a bifa ofertele.</p>
+			<p>Poți încărca și un raport CSV al excluderilor automate sau un CSV exportat din previzualizare. Păstrează antetul. Se citește doar coloana SKU. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și variația față de prețul actual înainte de a bifa ofertele.</p>
 			<p>Produsele excluse manual, prețurile protejate și ofertele fără o cantitate verificabilă sunt omise. Pentru cantități lipsă folosește aprobarea individuală. O ofertă nouă va necesita o nouă aprobare.</p>
 		</div>
 		<div class="spr-controls">
@@ -99,6 +99,13 @@ defined( 'ABSPATH' ) || exit;
 				<button type="button" class="button" data-list="select-all">Selectează toate ofertele eligibile de pe toate paginile</button>
 				<button type="button" class="button" data-list="clear-selection">Deselectează tot</button>
 				<span class="description">Bifa din antet se aplică doar paginii curente. Filtrarea păstrează selecția. „Selectează doar ofertele filtrate” o înlocuiește cu rezultatele eligibile de pe toate paginile.</span>
+			</div>
+			<div class="spr-controls" data-offer-export hidden>
+				<button type="button" class="button" data-list="export-filtered">Exportă produsele filtrate (CSV)</button>
+				<button type="button" class="button" data-list="export-selected">Exportă produsele selectate (CSV)</button>
+				<span class="description">Ambele exporturi includ toate paginile, în ordinea afișată. Exportul selecției include și produsele bifate care sunt ascunse de filtre.</span>
+				<span role="status" data-offer-export-status></span>
+				<a data-offer-download hidden></a>
 			</div>
 			<div class="spr-controls">
 				<button type="button" class="button button-primary" data-list="apply" disabled>Confirmă modificările</button>

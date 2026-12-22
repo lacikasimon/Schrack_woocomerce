@@ -344,6 +344,7 @@ $bulk( 'preview', array( 'mode' => 'exclude', 'codes' => $codes ) );
 $bad_list( 'apply', array( 'mode' => 'exclude', 'confirm' => 'yes' ) );
 $bulk( 'step' );
 review_check( 'ready' === $batch['state']['phase'] && ! Schrack_Price_Exclusions::excluded( $target ), 'Preview cannot write product data' );
+$bad_list( 'export', array( 'scope' => 'filtered' ) );
 review_check( 3 === $batch['counts']['pending'] && 2 === $batch['counts']['duplicate'] && 1 === $batch['counts']['ambiguous']
 	&& 1 === $batch['counts']['restricted'] && 2 === $batch['counts']['missing'], 'Exact matches, alternative item number, numeric codes, ambiguous and duplicate rows' );
 review_check( $batch['rows'][4]['product']['reason'] && '000007' === $batch['rows'][2]['code'], 'Show built-in hold and keep leading zeros' );
@@ -552,6 +553,7 @@ $bad_list( 'apply', array( 'mode' => 'approve' ) );
 $bad_list( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes' ) );
 foreach ( array( '', '[]', 'null', '[1,', '{"a":1}', '["1"]', '[1.5]', '[true]', '[0]', '[-1]', '[1,1]', '[1,2]', '[1,3]', '[1,99]', array( 1 ) ) as $invalid ) {
 	$bad_list( 'apply', array( 'selected' => $invalid ) + $confirm_offers );
+	$bad_list( 'export', array( 'scope' => 'selected', 'selected' => $invalid ) );
 }
 $bad_list( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
 $bad_list( 'apply', array( 'revision' => 0 ) + $confirm_offers );
@@ -647,4 +649,61 @@ review_check( array( 1 ) === $batch['filtered_eligible'], 'Only the increase mat
 $bulk( 'apply', array( 'selected' => wp_json_encode( $batch['filtered_eligible'] ), 'min_change' => '50' ) + $confirm_offers );
 review_check( 1 === $batch['counts']['saved'] && 1 === $batch['counts']['unselected'] && 1 === $batch['total']
 	&& $unchanged_offers[26] === get_post_meta( $pending_ids[25] ), 'Applying the filtered positions leaves all other products untouched' );
+$bad_list( 'export', array( 'scope' => 'filtered' ) );
+
+// Export the same preview across table and CSV pages, without confirming any offers.
+$export_offers = static function ( array $params = array() ) use ( &$batch, $review ): array {
+	return $review->request( $params + array(
+		'operation' => 'bulk_export', 'scope' => 'filtered',
+		'job' => $batch['state']['id'], 'revision' => $batch['state']['revision'],
+	) );
+};
+$cells = static fn( string $line ): array => str_getcsv( $line, ',', '"', '' );
+$preview_offers( "00000042\n" . Schrack_Price_Exclusions::csv_cell( '=TEST,"CSV"' ) . "\nXC150512--\nCANNOT-EDIT\nNOT-FOUND\n00000042\nSHARED-CODE" );
+add_filter( 'map_meta_cap', $restrict, 10, 4 );
+$report = $export_offers();
+remove_filter( 'map_meta_cap', $restrict );
+$lines = array_map( $cells, $report['lines'] );
+review_check( 4 === $report['skipped'] && 3 === count( $lines ) && ! $report['next'], 'Skip duplicates, ambiguous, missing and newly inaccessible products' );
+review_check( array( '00000042', '0', '', '' ) === array_slice( $lines[0], 0, 4 )
+	&& array( "'=TEST,\"CSV\"", '', '', '' ) === array_slice( $lines[1], 0, 4 )
+	&& str_contains( $lines[2][4], 'Exclus manual' ), 'CSV protects special codes and distinguishes zero from unavailable prices and changes' );
+$preview_offers( $report['header'] . "\r\n" . implode( "\r\n", $report['lines'] ) );
+review_check( array( '00000042', '=TEST,"CSV"', 'XC150512--' ) === array_column( $batch['rows'], 'code' ), 'Preview CSV round-trips protected SKUs' );
+
+$csv_codes = $csv_ids = array();
+for ( $i = 1; $i <= 111; ++$i ) {
+	$sku = sprintf( 'CSV-OFFER-%03d', $i );
+	$csv_codes[] = $sku;
+	$csv_ids[ $i ] = $seed( $sku, array( Schrack_Price_Approval::PENDING => array(
+		'sku' => $sku, 'raw' => 1200.0, 'unit' => 100.0, 'measure' => 'm.', 'received' => '2026-12-01 10:11:12',
+	) ), 1, array( 1 => '8', 2 => '12', 3 => '24', 109 => '8', 110 => '12', 111 => '24' )[ $i ] ?? '10' );
+}
+$preview_offers( implode( "\n", $csv_codes ) );
+$before = $batch;
+$bad_list( 'export', array( 'scope' => 'all' ) );
+$bad_list( 'export', array( 'scope' => 'filtered', 'revision' => 0 ) );
+$bad_list( 'export', array( 'scope' => 'filtered', 'offset' => -1 ) );
+$bad_list( 'export', array( 'scope' => 'filtered', 'filter' => 'unknown' ) );
+wp_set_current_user( $second_user );
+$bad_list( 'export', array( 'scope' => 'filtered' ) );
+wp_set_current_user( $user );
+$range = array( 'filter' => 'pending', 'min_change' => '20,0', 'max_change' => '20', 'sort_change' => 'desc' );
+$first_csv = $export_offers( $range );
+$last_csv = $export_offers( $range + array( 'offset' => $first_csv['next'] ) );
+$lines = array_map( $cells, array_merge( $first_csv['lines'], $last_csv['lines'] ) );
+review_check( 'SKU,Preț actual (RON),Preț nou propus (RON),Variație (%),Motivul excluderii' === $first_csv['header']
+	&& 100 === $first_csv['next'] && ! $last_csv['next'] && array_slice( $csv_codes, 3, 105 ) === array_column( $lines, 0 )
+	&& array( '18.15', '21.78', '20', $batch['rows'][3]['product']['reason'] ) === array_slice( $lines[0], 1 ), 'All filtered products, stable ties across pages and exact preview values' );
+review_check( ! $export_offers( array( 'filter' => 'ineligible' ) )['lines'], 'An empty filter cannot export all products' );
+update_post_meta( $csv_ids[1], '_price', '7.00' );
+$original = get_post_meta( $csv_ids[1] );
+$chosen = $export_offers( array( 'scope' => 'selected', 'selected' => '[3,110,111,1]', 'new' => '0.01' ) + $range );
+$lines = array_map( $cells, $chosen['lines'] );
+review_check( array( 'CSV-OFFER-001', 'CSV-OFFER-110', 'CSV-OFFER-003', 'CSV-OFFER-111' ) === array_column( $lines, 0 )
+	&& array( '50', '0', '-50', '-50' ) === array_column( $lines, 3 ) && '14.52' === $lines[0][1] && '21.78' === $lines[0][2], 'Hidden selections use preview prices and signed sort order' );
+$bulk( 'status' );
+review_check( $before === $batch && $original === get_post_meta( $csv_ids[1] ), 'Preview export neither approves nor changes state or prices' );
+$preview_offers( $chosen['header'] . "\n" . str_replace( '21.78', '0.01', $chosen['lines'][1] ) );
+review_check( 1 === $batch['state']['total'] && '21.78' === $batch['rows'][0]['product']['new'], 'Only the SKU column is used on reimport' );
 echo "Price review integration checks passed.\n";

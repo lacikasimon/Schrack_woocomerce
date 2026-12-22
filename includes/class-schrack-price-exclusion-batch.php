@@ -36,7 +36,9 @@ final class Schrack_Price_Exclusion_Batch {
 				throw new RuntimeException( 'Pentru raportul de excluderi automate alege aprobarea ofertelor.' );
 			}
 			$header = str_getcsv( array_shift( $lines ), $match[1], '"', '' );
-			if ( 3 !== count( $header ) || 'Motivul excluderii' !== $header[2] ) {
+			$columns = count( $header );
+			$preview = 5 === $columns && str_starts_with( $header[2], 'Preț nou propus (' ) && 'Variație (%)' === $header[3];
+			if ( ( 3 !== $columns && ! $preview ) || 'Motivul excluderii' !== end( $header ) ) {
 				throw new RuntimeException( 'Păstrează antetul raportului de excluderi automate.' );
 			}
 		}
@@ -44,7 +46,7 @@ final class Schrack_Price_Exclusion_Batch {
 			if ( $report || preg_match( '/^"(?:[^"]++|"")*"$/D', $line ) ) {
 				// Neither the exported price nor the explanation is a code or a price instruction.
 				$cells = str_getcsv( $line, $report ? $match[1] : ',', '"', '' );
-				if ( $report && ( 3 !== count( $cells ) || '' === trim( $cells[0] ) ) ) {
+				if ( $report && ( $columns !== count( $cells ) || '' === trim( $cells[0] ) ) ) {
 					throw new RuntimeException( 'Verifică formatul raportului de excluderi automate.' );
 				}
 				$code = $cells[0];
@@ -242,9 +244,8 @@ final class Schrack_Price_Exclusion_Batch {
 		) ) ) );
 	}
 
-	/** Freeze the selection before the first write. Resume processes only the remaining pending rows. */
-	private function select_offers( array $state, mixed $selection ): void {
-		global $wpdb;
+	/** Validate positions against this manager's entire preview, including hidden selections. */
+	private function checked_selection( array $state, mixed $selection ): array {
 		$positions = is_string( $selection ) && strlen( $selection ) <= self::MAX_ROWS * 8
 			? json_decode( $selection, false, 3 ) : null;
 		if ( ! is_array( $positions ) || ! $positions || count( $positions ) > $state['total'] ) {
@@ -257,12 +258,19 @@ final class Schrack_Price_Exclusion_Batch {
 			}
 			unset( $skipped[ $position ] );
 		}
+		return array( $positions, array_keys( $skipped ) );
+	}
+
+	/** Freeze the selection before the first write. Resume processes only the remaining pending rows. */
+	private function select_offers( array $state, mixed $selection ): void {
+		global $wpdb;
+		[ , $skipped ] = $this->checked_selection( $state, $selection );
 		if ( $skipped ) {
 			$slots = implode( ',', array_fill( 0, count( $skipped ), '%d' ) );
 			$count = $this->check( $wpdb->query( $wpdb->prepare(
 				"UPDATE {$this->table} SET status='unselected' WHERE owner_id=%d AND job_id=%s
 				AND status='pending' AND position_no IN ({$slots})",
-				array_merge( array( $this->owner, $state['id'] ), array_keys( $skipped ) )
+				array_merge( array( $this->owner, $state['id'] ), $skipped )
 			) ) );
 			if ( $count !== count( $skipped ) ) {
 				throw new RuntimeException( 'Selecția nu a putut fi salvată. Reia previzualizarea.' );
@@ -400,6 +408,85 @@ final class Schrack_Price_Exclusion_Batch {
 		return compact( 'min', 'max', 'sort' );
 	}
 
+	/** Use identical filtering and stable ordering for the table and all CSV pages. */
+	private function list_query( array $state, string $filter, array $range ): array {
+		global $wpdb;
+		$where = $wpdb->prepare( 'owner_id=%d AND job_id=%s', $this->owner, $state['id'] );
+		$order = 'position_no';
+		if ( '' !== $filter ) {
+			$where .= $wpdb->prepare( ' AND status=%s', $filter );
+		}
+		if ( null !== $range['min'] ) {
+			$where .= $wpdb->prepare( ' AND change_percent >= %f', $range['min'] );
+		}
+		if ( null !== $range['max'] ) {
+			$where .= $wpdb->prepare( ' AND change_percent <= %f', $range['max'] );
+		}
+		if ( '' !== $range['sort'] ) {
+			$direction = 'asc' === $range['sort'] ? 'ASC' : 'DESC';
+			$order = "change_percent IS NULL, change_percent {$direction}, position_no";
+		}
+		return array( $where, $order );
+	}
+
+	/** Export frozen prices only. Live product data is used solely to recheck access. */
+	private function export_preview( array $state, array $input, array $range ): array {
+		global $wpdb;
+		if ( 'approve' !== ( $state['mode'] ?? '' ) || 'ready' !== $state['phase'] || empty( $state['percent_ready'] ) ) {
+			throw new RuntimeException( 'Finalizează previzualizarea ofertelor înainte de export.' );
+		}
+		$scope = $input['scope'] ?? '';
+		$offset = $input['offset'] ?? 0;
+		if ( ! in_array( $scope, array( 'filtered', 'selected' ), true ) || ! is_scalar( $offset )
+			|| ! preg_match( '/^\d{1,5}$/D', (string) $offset ) || (int) $offset >= $state['total'] ) {
+			throw new RuntimeException( 'Cererea de export nu este validă.' );
+		}
+		$offset = (int) $offset;
+		if ( 'selected' === $scope ) {
+			[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
+			$range['min'] = $range['max'] = null;
+			[ $where, $order ] = $this->list_query( $state, 'pending', $range );
+			$slots = implode( ',', array_fill( 0, count( $positions ), '%d' ) );
+			$where .= $wpdb->prepare( " AND position_no IN ({$slots})", $positions );
+		} else {
+			[ $where, $order ] = $this->list_query( $state, $input['filter'] ?? '', $range );
+		}
+		$items = $this->check( $wpdb->get_results( $wpdb->prepare(
+			"SELECT product_id,status,details,change_percent FROM {$this->table}
+			WHERE {$where} ORDER BY {$order} LIMIT %d OFFSET %d", self::SCAN_SIZE + 1, $offset
+		) ) );
+		$more = count( $items ) > self::SCAN_SIZE;
+		$items = array_slice( $items, 0, self::SCAN_SIZE );
+		_prime_post_caches( array_filter( array_column( $items, 'product_id' ) ), false, true );
+		$lines = array();
+		$currency = '';
+		foreach ( $items as $item ) {
+			$id = (int) $item->product_id;
+			if ( ! $id || 'duplicate' === $item->status || ! Schrack_Price_Exclusions::identity( $id ) ) {
+				continue;
+			}
+			$product = json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR );
+			if ( $id !== $product['id'] || ( '' !== $currency && $currency !== $product['currency'] ) ) {
+				throw new RuntimeException( 'Datele ofertelor nu sunt coerente. Reia previzualizarea.' );
+			}
+			$currency = $product['currency'];
+			$lines[] = implode( ',', array(
+				Schrack_Price_Exclusions::csv_cell( $product['sku'] ),
+				Schrack_Price_Exclusions::csv_price( $product['current'] ),
+				Schrack_Price_Exclusions::csv_price( $product['new'] ),
+				null === $item->change_percent ? '' : rtrim( rtrim( $item->change_percent, '0' ), '.' ),
+				Schrack_Price_Exclusions::csv_cell( $product['reason'] ),
+			) );
+		}
+		return array(
+			'header'  => 'SKU,' . Schrack_Price_Exclusions::csv_cell( "Preț actual ({$currency})" ) . ','
+				. Schrack_Price_Exclusions::csv_cell( "Preț nou propus ({$currency})" ) . ',Variație (%),Motivul excluderii',
+			'lines'   => $lines,
+			'skipped' => count( $items ) - count( $lines ),
+			'next'    => $more ? $offset + self::SCAN_SIZE : 0,
+		);
+	}
+
 	private function view( array $state, array $input, array $range ): array {
 		global $wpdb;
 		$counts = array_fill_keys( self::STATUSES, 0 );
@@ -420,26 +507,11 @@ final class Schrack_Price_Exclusion_Batch {
 				throw new RuntimeException( 'Lista salvată este incompletă. Reia previzualizarea.' );
 			}
 			$filter = $input['filter'] ?? '';
-			$where  = $wpdb->prepare( 'owner_id=%d AND job_id=%s', $this->owner, $state['id'] );
-			$total  = $state['total'];
-			$order  = 'position_no';
+			[ $where, $order ] = $this->list_query( $state, $filter, $range );
+			$total  = $counts[ $filter ] ?? $state['total'];
 			$column = '';
-			if ( is_string( $filter ) && isset( $counts[ $filter ] ) ) {
-				$where .= $wpdb->prepare( ' AND status=%s', $filter );
-				$total = $counts[ $filter ];
-			}
 			if ( 'approve' === $state['mode'] ) {
 				$column = ',change_percent';
-				if ( null !== $range['min'] ) {
-					$where .= $wpdb->prepare( ' AND change_percent >= %f', $range['min'] );
-				}
-				if ( null !== $range['max'] ) {
-					$where .= $wpdb->prepare( ' AND change_percent <= %f', $range['max'] );
-				}
-				if ( '' !== $range['sort'] ) {
-					$direction = 'asc' === $range['sort'] ? 'ASC' : 'DESC';
-					$order = "change_percent IS NULL, change_percent {$direction}, position_no";
-				}
 				if ( null !== $range['min'] || null !== $range['max'] ) {
 					$total = (int) $this->check( $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE {$where}" ) );
 					if ( $eligible && $total ) {
@@ -481,9 +553,13 @@ final class Schrack_Price_Exclusion_Batch {
 		wp_cache_delete( $key, 'options' );
 		$state = get_option( $key, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 		$op = $input['operation'];
+		$filter = $input['filter'] ?? '';
+		if ( '' !== $filter && ! in_array( $filter, self::STATUSES, true ) ) {
+			throw new RuntimeException( 'Filtrul de rezultat nu este valid.' );
+		}
 		$mode = 'bulk_preview' === $op ? ( $input['mode'] ?? '' ) : ( $state['mode'] ?? '' );
 		$range = self::percent_filter( 'approve' === $mode ? $input : array() );
-		if ( 'bulk_preview' !== $op && 'approve' === $mode && empty( $state['percent_ready'] ) ) {
+		if ( ! in_array( $op, array( 'bulk_preview', 'bulk_export' ), true ) && 'approve' === $mode && empty( $state['percent_ready'] ) ) {
 			$this->upgrade_percentages( $state['id'] );
 			$state['percent_ready'] = true;
 			update_option( $key, $state, false );
@@ -500,6 +576,9 @@ final class Schrack_Price_Exclusion_Batch {
 		}
 		if ( ( $input['job'] ?? '' ) !== $state['id'] || (int) ( $input['revision'] ?? -1 ) !== $state['revision'] ) {
 			throw new RuntimeException( 'Lista s-a schimbat. Verifică starea actuală.' );
+		}
+		if ( 'bulk_export' === $op ) {
+			return $this->export_preview( $state, $input, $range );
 		}
 		if ( 'bulk_preview' === $op ) {
 			$state = $this->start( $input );
