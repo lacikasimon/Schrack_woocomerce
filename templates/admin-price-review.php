@@ -30,6 +30,16 @@ defined( 'ABSPATH' ) || exit;
 			<button type="button" class="button" data-forward>Pagina următoare</button>
 		</div>
 	</section>
+	<section class="schrack-panel" data-automatic-exclusions>
+		<h2>Excluderi automate de la actualizarea prețurilor</h2>
+		<p>Raportul include toate produsele Schrack pentru care actualizarea este blocată automat, inclusiv cele excluse și manual. Se verifică întregul catalog, fără a înlocui previzualizarea.</p>
+		<div class="spr-controls">
+			<button class="button" type="button" data-export-automatic>Descarcă CSV cu excluderile automate</button>
+			<span class="description">SKU, preț actual de vânzare (inclusiv promoțiile active) și motivul excluderii. Raportul nu este o listă pentru reimport.</span>
+		</div>
+		<div role="status" data-report-status></div>
+		<a data-report-file hidden></a>
+	</section>
 	<section class="schrack-panel" data-exclusion-batch>
 		<h2>Excludere sau reincludere după lista de coduri</h2>
 		<p>Lipește coduri SKU sau coduri Schrack, ori încarcă o listă TXT sau CSV cu o singură coloană, fără antet. Separă codurile prin rânduri noi, virgulă, punct și virgulă sau tab. Limita este de 10.000 de coduri și 1 MB.</p>

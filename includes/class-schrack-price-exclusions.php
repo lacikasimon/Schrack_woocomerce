@@ -10,6 +10,23 @@ final class Schrack_Price_Exclusions {
 		return 'yes' === get_post_meta( $id, self::META, true );
 	}
 
+	/** Automatic holds remain in force independently of a manual exclusion. */
+	public static function automatic_reason( int $id ): string {
+		$basis = Schrack_Price_Unit::for_product( $id );
+		return $basis['error'] ?: Schrack_Price_Approval::hold( $id, $basis );
+	}
+
+	/** Shared by the one-column restore lists and the automatic exclusion report. */
+	public static function csv_cell( string $value ): string {
+		// Escape spreadsheet formula prefixes, including the escape marker itself.
+		if ( preg_match( "/^['=+@-]/", $value ) ) {
+			$value = "'" . $value;
+		} elseif ( false === strpbrk( $value, "\",;\r\n\t" ) ) {
+			return $value;
+		}
+		return '"' . str_replace( '"', '""', $value ) . '"';
+	}
+
 	/** Filter just the price request. Stock shares the product batch and its cursor. */
 	public static function in_batch( array $ids ): array {
 		global $wpdb;
@@ -50,7 +67,6 @@ final class Schrack_Price_Exclusions {
 		}
 		$sku      = $identity['sku'];
 		$item     = $identity['item'];
-		$basis    = Schrack_Price_Unit::for_product( $id );
 		$excluded = self::excluded( $id );
 		return array(
 			'id'       => $id,
@@ -58,7 +74,7 @@ final class Schrack_Price_Exclusions {
 			'item'     => $item,
 			'name'     => (string) get_post_field( 'post_title', $id, 'raw' ),
 			'excluded' => $excluded,
-			'reason'   => $basis['error'] ?: Schrack_Price_Approval::hold( $id, $basis ),
+			'reason'   => self::automatic_reason( $id ),
 			'ticket'   => wp_create_nonce( self::META . wp_json_encode( array( $id, $sku, $item, $excluded ) ) ),
 		);
 	}

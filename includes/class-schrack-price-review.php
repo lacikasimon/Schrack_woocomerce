@@ -176,14 +176,13 @@ final class Schrack_Price_Review {
 			PRIMARY KEY (product_id),
 			KEY status_id (status,product_id)
 		) ENGINE=InnoDB {$collate}" ) );
-		$last = $wpdb->get_var( "SELECT MAX(ID) FROM {$wpdb->posts} WHERE post_type='product'" );
-		$this->check( $last );
+		$last = $this->catalog_end();
 		$this->check( $wpdb->query( "DELETE FROM {$this->table}" ) );
 		return array(
 			'id'       => wp_generate_uuid4(),
 			'revision' => 0,
 			'phase'    => 'scan',
-			'last'     => (int) $last,
+			'last'     => $last,
 			'cursor'   => 0,
 			'scanned'  => 0,
 			'started'  => current_time( 'mysql' ),
@@ -197,7 +196,14 @@ final class Schrack_Price_Review {
 		}
 	}
 
-	private function scan( array &$state ): void {
+	private function catalog_end(): int {
+		global $wpdb;
+		$last = $wpdb->get_var( "SELECT MAX(ID) FROM {$wpdb->posts} WHERE post_type='product'" );
+		$this->check( $last );
+		return (int) $last;
+	}
+
+	private function catalog_ids( int $after, int $last ): array {
 		global $wpdb;
 		$ids = $wpdb->get_col( $wpdb->prepare(
 			"SELECT p.ID FROM {$wpdb->posts} p
@@ -207,9 +213,52 @@ final class Schrack_Price_Review {
 			 ((m.meta_key='_schrack_item_number' AND m.meta_value<>'') OR
 			  (m.meta_key='_schrack_catalog_source' AND m.meta_value='schrack')))
 			 ORDER BY p.ID LIMIT %d",
-			$state['cursor'], $state['last'], self::SCAN_LIMIT
+			$after, $last, self::SCAN_LIMIT
 		) );
 		$this->check( $ids );
+		return $ids;
+	}
+
+	/** Read current holds and selling prices without creating or replacing a preview. */
+	private function export_automatic_exclusions( int $after, int $last ): array {
+		if ( ! $after ) {
+			$last = $this->catalog_end();
+		}
+		$ids = $this->catalog_ids( $after, $last );
+		_prime_post_caches( $ids, false, true );
+		$lines = array();
+		foreach ( $ids as $id ) {
+			$id       = (int) $id;
+			$identity = Schrack_Price_Exclusions::identity( $id );
+			if ( ! $identity ) {
+				continue;
+			}
+			$reason = Schrack_Price_Exclusions::automatic_reason( $id );
+			if ( '' === $reason ) {
+				continue;
+			}
+			$code = '' !== $identity['sku'] ? $identity['sku'] : $identity['item'];
+			// _price includes active promotions. Preserve a genuine zero and leave missing prices blank.
+			$price = (string) get_post_meta( $id, '_price', true );
+			$lines[] = implode( ',', array(
+				Schrack_Price_Exclusions::csv_cell( '' !== $code ? $code : '#' . $id ),
+				preg_match( '/^\d+(?:\.\d+)?$/D', $price ) ? $price : '',
+				Schrack_Price_Exclusions::csv_cell( $reason ),
+			) );
+		}
+		$cursor = (int) end( $ids );
+		return array(
+			'header'  => 'SKU,' . Schrack_Price_Exclusions::csv_cell( 'Preț actual (' . get_woocommerce_currency() . ')' ) . ',Motivul excluderii',
+			'lines'   => $lines,
+			'scanned' => count( $ids ),
+			'next'    => count( $ids ) === self::SCAN_LIMIT && $cursor < $last ? $cursor : 0,
+			'last'    => $last,
+		);
+	}
+
+	private function scan( array &$state ): void {
+		global $wpdb;
+		$ids = $this->catalog_ids( $state['cursor'], $state['last'] );
 		_prime_post_caches( $ids, true, true );
 		$deadline = microtime( true ) + 3;
 		foreach ( $ids as $id ) {
@@ -451,6 +500,9 @@ final class Schrack_Price_Review {
 		}
 		if ( 'export_exclusions' === $op ) {
 			return ( new Schrack_Price_Exclusion_Batch() )->export( absint( $input['after'] ?? 0 ) );
+		}
+		if ( 'export_automatic_exclusions' === $op ) {
+			return $this->export_automatic_exclusions( absint( $input['after'] ?? 0 ), absint( $input['last'] ?? 0 ) );
 		}
 		if ( 'product' === $op ) {
 			$product = Schrack_Price_Exclusions::product( absint( $input['product'] ?? 0 ) );

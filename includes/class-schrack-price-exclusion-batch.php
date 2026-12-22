@@ -26,17 +26,6 @@ final class Schrack_Price_Exclusion_Batch {
 		return $result;
 	}
 
-	/** One cell per line, shared by TXT, CSV and restored previews. */
-	private static function encode_code( string $code ): string {
-		// Escape spreadsheet formula prefixes, including the escape marker itself.
-		if ( preg_match( "/^['=+@-]/", $code ) ) {
-			$code = "'" . $code;
-		} elseif ( false === strpbrk( $code, '",;' ) ) {
-			return $code;
-		}
-		return '"' . str_replace( '"', '""', $code ) . '"';
-	}
-
 	private static function parse_codes( string $text ): array {
 		$text  = preg_replace( '/^\xEF\xBB\xBF/', '', $text );
 		$codes = array();
@@ -92,7 +81,7 @@ final class Schrack_Price_Exclusion_Batch {
 			foreach ( $choices as $code ) {
 				$found = $matches[ strtoupper( $code ) ] ?? array();
 				if ( 1 === count( $found ) && isset( $found[ $id ] ) ) {
-					$codes[] = self::encode_code( $code );
+					$codes[] = Schrack_Price_Exclusions::csv_cell( $code );
 					continue 2;
 				}
 			}
@@ -322,7 +311,7 @@ final class Schrack_Price_Exclusion_Batch {
 				$codes = $this->check( $wpdb->get_col( $wpdb->prepare(
 					"SELECT code FROM {$this->table} WHERE job_id=%s ORDER BY position_no", $state['id']
 				) ) );
-				$view['source'] = implode( "\n", array_map( array( self::class, 'encode_code' ), $codes ) );
+				$view['source'] = implode( "\n", array_map( array( Schrack_Price_Exclusions::class, 'csv_cell' ), $codes ) );
 			}
 			return $view;
 		}

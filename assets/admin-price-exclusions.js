@@ -141,6 +141,19 @@
 		downloads.hidden = true;
 	}
 
+	async function* exportPages(operation) {
+		let after = 0, last = 0;
+		do {
+			if (document.hidden) {
+				await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
+			}
+			const page = await request(operation, { after, last });
+			yield page;
+			after = page.next;
+			last = page.last || 0;
+		} while (after);
+	}
+
 	async function exportList(format) {
 		clearDownloads();
 		const version = generation;
@@ -148,12 +161,8 @@
 		const encoder = new TextEncoder();
 		const parts = [];
 		const skipped = [];
-		let after = 0, count = 0, lines = [], bytes = 0;
-		do {
-			if (document.hidden) {
-				await new Promise(resolve => document.addEventListener('visibilitychange', resolve, { once: true }));
-			}
-			const page = await request('export_exclusions', { after });
+		let count = 0, lines = [], bytes = 0;
+		for await (const page of exportPages('export_exclusions')) {
 			if (version !== generation) throw new Error('Lista s-a modificat. Reia exportul.');
 			for (const code of page.codes) {
 				const line = code + (csv ? '\r\n' : '\n');
@@ -168,9 +177,8 @@
 				count++;
 			}
 			skipped.push(...page.skipped);
-			after = page.next;
 			notice.textContent = 'Se exportă lista… ' + count + ' coduri';
-		} while (after);
+		}
 		if (lines.length) parts.push(lines);
 
 		const date = new Date().toISOString().slice(0, 10);
@@ -201,6 +209,45 @@
 	root.querySelectorAll('[data-export]').forEach(button => {
 		button.addEventListener('click', () => run(() => exportList(button.dataset.export)));
 	});
+
+	const report = document.querySelector('[data-automatic-exclusions]');
+	const exportButton = report?.querySelector('[data-export-automatic]');
+	exportButton?.addEventListener('click', async () => {
+		const status = report.querySelector('[data-report-status]');
+		const file = report.querySelector('[data-report-file]');
+		const focused = document.activeElement === exportButton;
+		exportButton.disabled = true;
+		if (file.href) URL.revokeObjectURL(file.href);
+		file.hidden = true;
+		file.removeAttribute('href');
+		status.textContent = 'Se verifică excluderile automate…';
+		const parts = ['\uFEFF'];
+		let count = 0, scanned = 0;
+		try {
+			for await (const page of exportPages('export_automatic_exclusions')) {
+				if (!scanned) parts.push(page.header + '\r\n');
+				if (page.lines.length) parts.push(page.lines.join('\r\n') + '\r\n');
+				scanned += page.scanned;
+				count += page.lines.length;
+				status.textContent = 'Produse verificate: ' + scanned + ' · Excluse automat: ' + count;
+			}
+			if (!count) {
+				status.textContent = 'Nu există excluderi automate de exportat.';
+				return;
+			}
+			file.download = 'schrack-excluse-automat-' + new Date().toISOString().slice(0, 10) + '.csv';
+			file.href = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
+			file.textContent = file.download;
+			file.hidden = false;
+			file.click();
+		} catch (error) {
+			status.textContent = (error.message || 'Conexiune întreruptă.') + ' Raportul nu a fost generat. Reia exportul.';
+		} finally {
+			exportButton.disabled = false;
+			if (focused && document.activeElement === document.body) exportButton.focus({ preventScroll: true });
+		}
+	});
+
 	root.closest('#schrack-price-review').addEventListener('schrack-exclusion-changed', event => {
 		clearDownloads();
 		if (event.target !== root && !busy && (list.children.length || only)) run(() => load(page, only, search));

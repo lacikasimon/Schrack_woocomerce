@@ -118,12 +118,21 @@ foreach ( array( $correct, $fast ) as $id ) {
 $before = get_post_meta( $one );
 $review = new Schrack_Price_Review( $settings );
 $view = $review->request( array() );
+$automatic = static function ( int $after = 0, int $last = 0 ) use ( $review ): array {
+	return $review->request( array(
+		'operation' => 'export_automatic_exclusions', 'after' => $after, 'last' => $last,
+		'search' => 'ignored-filter', 'page' => 999, 'filter' => 'fixed',
+	) );
+};
+review_check( count( $automatic()['lines'] ) === count( $held ) + 2 && $view === $review->request( array() ), 'Automatic report before any preview includes legacy cable and conflicting basis' );
 $user = get_current_user_id();
 wp_set_current_user( 0 );
 $forbidden = false;
 try { $review->request( array( 'operation' => 'preview' ) ); } catch ( RuntimeException $error ) { $forbidden = true; }
+$denied = false;
+try { $automatic(); } catch ( RuntimeException $error ) { $denied = true; }
 wp_set_current_user( $user );
-review_check( $forbidden, 'Unauthorized request rejected' );
+review_check( $forbidden && $denied, 'Unauthorized preview and automatic report rejected' );
 $run = static function ( string $op, array $params = array() ) use ( &$view, $review ): void {
 	$view = $review->request( $params + array( 'operation' => $op, 'job' => $view['state']['id'], 'revision' => $view['state']['revision'] ) );
 };
@@ -463,4 +472,48 @@ foreach ( array( 'include', 'exclude' ) as $direction ) {
 	review_check( count( $lines ) === $batch['counts']['saved'] && $before_export === $prices( $cable ), 'Apply exported list without changing prices' );
 }
 review_check( $first_part === $export() && $last_part === $export( $first_part['next'] ), 'Reapplying the exported list restores the original manual exclusions' );
+
+// A live report includes overlapping holds, independently of manual flags or the last preview.
+for ( $i = 1; $i <= 50; ++$i ) {
+	$seed( 'REGULAR-' . $i );
+}
+$no_basis = array( '_schrack_raw_feed_data' => '[]' );
+$zero     = $seed( '', $no_basis + array( '_schrack_item_number' => '00000042' ) );
+$no_code  = $seed( '', $no_basis + array( '_schrack_catalog_source' => 'schrack' ) );
+$unpriced = $seed( '=TEST,"CSV"', $no_basis );
+$seed( 'APPROVED-ONLY', array( Schrack_Price_Approval::APPROVED => array( 'sku' => 'APPROVED-ONLY' ) ) );
+$hidden   = $seed( 'CANNOT-EDIT', $no_basis );
+update_post_meta( $zero, '_price', '0' );
+delete_post_meta( $unpriced, '_price' );
+update_post_meta( $on_sale, '_price', '29.99' );
+foreach ( array( $other, $ts ) as $id ) {
+	update_post_meta( $id, '_schrack_raw_feed_data', '[]' );
+}
+$restrict = static function ( $caps, $cap, $user_id, $args ) use ( $hidden ) {
+	return 'edit_post' === $cap && $hidden === ( $args[0] ?? 0 ) ? array( 'do_not_allow' ) : $caps;
+};
+add_filter( 'map_meta_cap', $restrict, 10, 4 );
+$preview = $review->request( array() );
+$page1 = $automatic();
+review_check( 'SKU,Preț actual (RON),Motivul excluderii' === $page1['header'] && $page1['next'] > 0, 'Currency and bounded automatic export' );
+$seed( 'AFTER-START', $no_basis );
+$page2 = $automatic( $page1['next'], $page1['last'] );
+remove_filter( 'map_meta_cap', $restrict );
+review_check( ! $page2['next'] && $page2['lines'], 'Export continues to the original end of the catalog' );
+$report = array();
+foreach ( array_merge( $page1['lines'], $page2['lines'] ) as $line ) {
+	$cells = str_getcsv( $line, ',', '"', '' );
+	review_check( 3 === count( $cells ) && '' !== $cells[2] && ! isset( $report[ $cells[0] ] ), 'Three CSV cells and one row per held product' );
+	$report[ $cells[0] ] = $cells;
+}
+review_check( '29.99' === $report['XC01140103'][1] && (string) get_post_meta( $cable, '_price', true ) === $report['XC150512--'][1], 'Current sale and selling prices even for overlapping manual exclusions' );
+review_check( Schrack_Price_Approval::reason( 'XC150512--' ) === $report['XC150512--'][2] && Schrack_Price_Approval::reason( 'HSEKU423H1' ) === $report['HSEKU423H1'][2], 'Cable and uncertain code reasons' );
+review_check( str_contains( $report[ $prefix . 'CONFLICT' ][2], 'contradictorii' ) && str_contains( $report['APPROVED-ONLY'][2], 'aprobare' ), 'Conflicts and ongoing approvals' );
+review_check( str_contains( $report[ $prefix . 'NO-UNIT' ][2], 'cantitatea' ), 'Pending quote retains the specific missing quantity reason' );
+review_check( isset( $report[ '#' . $no_code ] ), 'A held product without either code remains identifiable' );
+review_check( '0' === $report['00000042'][1] && '' === $report["'=TEST,\"CSV\""][1] && str_contains( $report['00000042'][2], 'cantitatea' ), 'Fallback supplier code, zero, blank price and spreadsheet-safe SKU' );
+foreach ( array( 'EXPORT-102', $prefix . 'MANUAL', $prefix . 'OK', $prefix . 'ERP', 'TS-' . $prefix . 'OTHER', 'CANNOT-EDIT', 'AFTER-START' ) as $omitted ) {
+	review_check( ! isset( $report[ $omitted ] ), 'Automatic export must omit ' . $omitted );
+}
+review_check( $preview === $review->request( array() ) && $before_export === $prices( $cable ) && $old_quote === get_post_meta( $cable, Schrack_Price_Approval::PENDING, true ), 'Report preserves preview, prices and quotes' );
 echo "Price review integration checks passed.\n";

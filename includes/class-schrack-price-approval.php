@@ -51,11 +51,12 @@ final class Schrack_Price_Approval {
 		if ( '' !== $reason ) {
 			return $reason;
 		}
-		if ( get_post_meta( $id, self::PENDING, true ) || get_post_meta( $id, self::APPROVED, true ) ) {
-			return 'Prețul acestui produs necesită aprobare individuală.';
-		}
+		// Keep the missing quantity visible even after the first quote is deferred.
 		if ( '' === $basis['error'] && ( null === $basis['unit'] || $basis['unit'] < 1 ) ) {
 			return 'Lipsește cantitatea pentru care este valabilă oferta. Verifică lista Schrack.';
+		}
+		if ( get_post_meta( $id, self::PENDING, true ) || get_post_meta( $id, self::APPROVED, true ) ) {
+			return 'Prețul acestui produs necesită aprobare individuală.';
 		}
 		return '';
 	}

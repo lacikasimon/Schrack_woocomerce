@@ -210,6 +210,12 @@ Version 0.1.167 places the 13 unusual cable codes and 92 uncertain codes (74 unr
 
 Both automatic price paths still collect supplier quotes. For held products, they save a separate candidate in `_schrack_quote_pending` and leave the published price, current cost, original quote and its sync date intact. An approval saves `_schrack_quote_approved` and retains the individual approval requirement across later imports. Changes to stock are unaffected. Approval rechecks the product, quote, pricing rules, permissions and the preview before saving. It does not accept a replacement price from the browser.
 
+#### Automatic exclusion report
+
+In **WooCommerce → Prețuri unitare Schrack → Excluderi automate de la actualizarea prețurilor**, choose **Descarcă CSV cu excluderile automate**. Keep the tab visible while the report scans the catalog in batches of 200. It checks all editable Schrack products regardless of the current search or preview. The export leaves products, approvals and saved previews unchanged.
+
+The UTF-8 CSV contains the WooCommerce SKU (or supplier code, then `#` and the product ID if both codes are missing), the current selling price in the store currency and the automatic exclusion reason. Active sale prices and zero prices are preserved. Missing prices stay blank. The report includes missing or conflicting price units and products requiring individual approval, even after an offer has been approved. Products with both types of exclusion appear in both exports. Use the separate single-column manual export for reimport.
+
 #### Manual exclusion from price sync
 
 In **WooCommerce → Prețuri unitare Schrack → Excluderi manuale de la actualizarea prețurilor**, search by SKU, supplier code or product name and choose **Exclude**. This works without a preview, including products with correct prices. Use **Excluse manual** to see the list and **Reinclude** to remove an exclusion. The same controls are available alongside the pricing fields in the WooCommerce product editor. Confirmation saves the setting immediately, independently of other product edits.
