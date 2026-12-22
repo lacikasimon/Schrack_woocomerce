@@ -116,7 +116,7 @@ final class Schrack_EDoc_Invoice_Mail {
 
 			$subject = sprintf( 'Factura pentru comanda #%s', $recipient['number'] );
 			$message = "Bună ziua,\n\nGăsiți în atașament factura în format PDF pentru comanda dvs.\n\nVă mulțumim!";
-			$headers = array( 'From: SysHUB <office@syshub.ro>' );
+			$headers = array( Schrack_Mail_Sender::FROM_HEADER );
 			try {
 				$accepted = wp_mail( $recipient['email'], $subject, $message, $headers, array( $file ) );
 			} catch ( Throwable $e ) {

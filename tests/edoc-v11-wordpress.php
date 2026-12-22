@@ -23,7 +23,7 @@ update_option( 'woocommerce_default_country', 'RO' );
 define( 'SCHRACK_WC_SYNC_VERSION', 'test-v1.1' );
 define( 'SCHRACK_WC_SYNC_PATH', dirname( __DIR__ ) . '/' );
 define( 'SCHRACK_WC_SYNC_URL', plugins_url( '/', __DIR__ ) );
-foreach ( array( 'settings', 'edoc-client', 'edoc-orders', 'edoc-commands', 'edoc-invoices', 'edoc-invoice-mail', 'edoc-importer', 'edoc-bridge' ) as $class ) { require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-' . $class . '.php'; }
+foreach ( array( 'settings', 'mail-sender', 'edoc-client', 'edoc-orders', 'edoc-commands', 'edoc-invoices', 'edoc-invoice-mail', 'edoc-importer', 'edoc-bridge' ) as $class ) { require_once SCHRACK_WC_SYNC_PATH . 'includes/class-schrack-' . $class . '.php'; }
 $GLOBALS['edoc_v11_checks'] = 0;
 function edoc_expect( bool $yes, string $label ): void { ++$GLOBALS['edoc_v11_checks']; if ( ! $yes ) { throw new RuntimeException( 'FAILED: ' . $label ); } }
 function edoc_request( array $body, int $id ): WP_REST_Request { $r = new WP_REST_Request( 'POST' ); $r->set_url_params( array( 'id' => $id ) ); $r->set_header( 'Content-Type', 'application/json' ); $r->set_body( wp_json_encode( $body ) ); return $r; }

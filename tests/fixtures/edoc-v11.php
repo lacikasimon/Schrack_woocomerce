@@ -159,6 +159,7 @@ class WC_Order {
 	public function add_order_note( $note, $customer = false ) { $GLOBALS['edoc_notes'][] = array( $note, $customer ); }
 	public function update_status( $status, $note, $manual ) { $this->data['status'] = $status; $this->save(); $this->add_order_note( $note, false ); return true; }
 }
+require_once __DIR__ . '/../../includes/class-schrack-mail-sender.php';
 foreach ( array( 'orders', 'commands', 'invoices', 'invoice-mail', 'bridge' ) as $class ) { require __DIR__ . '/../../includes/class-schrack-edoc-' . $class . '.php'; }
 $GLOBALS['wpdb'] = new EDocDatabase();
 $GLOBALS['edoc_bridge'] = $bridge = new Schrack_EDoc_Bridge( new Schrack_Settings() );
