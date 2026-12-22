@@ -8,6 +8,7 @@ final class Schrack_Price_Exclusion_Batch {
 	private const MAX_BYTES = 1048576;
 	private const SAVE_SIZE = 20;
 	private const PAGE_SIZE = 25;
+	private const CSV_CHANGED = 'csv_changed';
 	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'ineligible', 'unselected', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
 	private string $table;
 	private int $owner;
@@ -392,7 +393,9 @@ final class Schrack_Price_Exclusion_Batch {
 						// Marks are suggestions only. Never copy CSV values into the approval snapshot.
 						$position = (int) $row->position_no;
 						if ( 'pending' === $result && isset( $state['csv']['prices'][ $position ] ) ) {
-							if ( $state['csv']['currency'] === $product['currency']
+							if ( '' === $state['csv']['prices'][ $position ] ) {
+								$state['csv']['missing'][] = $position;
+							} elseif ( $state['csv']['currency'] === $product['currency']
 								&& $state['csv']['prices'][ $position ] === self::csv_amount( $product['new'] ) ) {
 								$state['csv']['selected'][] = $position;
 							} else {
@@ -412,7 +415,6 @@ final class Schrack_Price_Exclusion_Batch {
 		) ) );
 		if ( ! $left ) {
 			$state['phase'] = $save ? 'done' : 'ready';
-			unset( $state['csv']['prices'] );
 		}
 	}
 
@@ -445,12 +447,25 @@ final class Schrack_Price_Exclusion_Batch {
 	}
 
 	/** Use identical filtering and stable ordering for the table and all CSV pages. */
-	private function list_query( array $state, string $filter, array $range ): array {
+	private function list_query( array $state, string $filter, array $range, ?array $positions = null ): array {
 		global $wpdb;
 		$where = $wpdb->prepare( 'owner_id=%d AND job_id=%s', $this->owner, $state['id'] );
 		$order = 'position_no';
+		if ( self::CSV_CHANGED === $filter ) {
+			// A changed proposal is still pending. Only use the saved marks for this job.
+			$filter = 'pending';
+			$positions = isset( $state['csv']['prices'] ) ? $state['csv']['changed'] : array();
+		}
 		if ( '' !== $filter ) {
 			$where .= $wpdb->prepare( ' AND status=%s', $filter );
+		}
+		if ( null !== $positions ) {
+			if ( ! $positions ) {
+				$where .= ' AND 1=0';
+			} else {
+				$slots = implode( ',', array_fill( 0, count( $positions ), '%d' ) );
+				$where .= $wpdb->prepare( " AND position_no IN ({$slots})", $positions );
+			}
 		}
 		if ( null !== $range['min'] ) {
 			$where .= $wpdb->prepare( ' AND change_percent >= %f', $range['min'] );
@@ -481,9 +496,7 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( 'selected' === $scope ) {
 			[ $positions ] = $this->checked_selection( $state, $input['selected'] ?? null );
 			$range['min'] = $range['max'] = null;
-			[ $where, $order ] = $this->list_query( $state, 'pending', $range );
-			$slots = implode( ',', array_fill( 0, count( $positions ), '%d' ) );
-			$where .= $wpdb->prepare( " AND position_no IN ({$slots})", $positions );
+			[ $where, $order ] = $this->list_query( $state, 'pending', $range, $positions );
 		} else {
 			[ $where, $order ] = $this->list_query( $state, $input['filter'] ?? '', $range );
 		}
@@ -531,6 +544,12 @@ final class Schrack_Price_Exclusion_Batch {
 		$page   = 1;
 		$pages  = 1;
 		$total  = 0;
+		$csv = 'ready' === $state['phase'] ? ( $state['csv'] ?? null ) : null;
+		$filter = $input['filter'] ?? '';
+		if ( self::CSV_CHANGED === $filter && ! isset( $csv['prices'] ) ) {
+			// The comparison ends when a different list starts or approval is confirmed.
+			$filter = '';
+		}
 		$filtered_eligible = array();
 		$eligible = 'ready' === $state['phase'] && 'approve' === $state['mode'] ? $this->eligible_positions( $state ) : array();
 		if ( $state['id'] ) {
@@ -543,13 +562,12 @@ final class Schrack_Price_Exclusion_Batch {
 			if ( array_sum( $counts ) !== $state['total'] ) {
 				throw new RuntimeException( 'Lista salvată este incompletă. Reia previzualizarea.' );
 			}
-			$filter = $input['filter'] ?? '';
 			[ $where, $order ] = $this->list_query( $state, $filter, $range );
 			$total  = $counts[ $filter ] ?? $state['total'];
 			$column = '';
 			if ( 'approve' === $state['mode'] ) {
 				$column = ',change_percent';
-				if ( null !== $range['min'] || null !== $range['max'] ) {
+				if ( self::CSV_CHANGED === $filter || null !== $range['min'] || null !== $range['max'] ) {
 					$total = (int) $this->check( $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE {$where}" ) );
 					if ( $eligible && $total ) {
 						$filtered_eligible = array_map( 'intval', $this->check( $wpdb->get_col(
@@ -573,16 +591,20 @@ final class Schrack_Price_Exclusion_Batch {
 					$product['change_percent'] = null === $item->change_percent ? null : (float) $item->change_percent;
 				}
 				$rows[] = array(
-					'position' => (int) $item->position_no,
-					'code'     => $item->code,
-					'status'   => $item->status,
-					'product'  => $product,
+					'position'  => (int) $item->position_no,
+					'code'      => $item->code,
+					'status'    => $item->status,
+					'product'   => $product,
+					'csv_price' => $csv['prices'][ $item->position_no ] ?? null,
 				);
 			}
 		}
-		$csv = 'ready' === $state['phase'] ? ( $state['csv'] ?? null ) : null;
-		unset( $state['csv'] );
-		return compact( 'state', 'counts', 'rows', 'page', 'pages', 'total', 'eligible', 'filtered_eligible', 'csv' );
+		// Older completed previews discarded the imported amounts. Never infer them from live prices.
+		if ( $csv ) {
+			$csv['can_compare'] = isset( $csv['prices'] );
+		}
+		unset( $state['csv'], $csv['prices'] );
+		return compact( 'state', 'counts', 'rows', 'page', 'pages', 'total', 'filter', 'eligible', 'filtered_eligible', 'csv' );
 	}
 
 	/** Called by the authenticated price-review handler under the same writer lock. */
@@ -593,7 +615,7 @@ final class Schrack_Price_Exclusion_Batch {
 		$state = get_option( $key, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 		$op = $input['operation'];
 		$filter = $input['filter'] ?? '';
-		if ( '' !== $filter && ! in_array( $filter, self::STATUSES, true ) ) {
+		if ( '' !== $filter && self::CSV_CHANGED !== $filter && ! in_array( $filter, self::STATUSES, true ) ) {
 			throw new RuntimeException( 'Filtrul de rezultat nu este valid.' );
 		}
 		$mode = 'bulk_preview' === $op ? ( $input['mode'] ?? '' ) : ( $state['mode'] ?? '' );

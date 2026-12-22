@@ -713,6 +713,9 @@ $header = $chosen['header'] . "\r\n";
 $blank = $header . implode( "\r\n", $chosen['lines'] );
 $preview_offers( $blank );
 review_check( ! $batch['csv']['selected'] && ! $batch['csv']['marked'], 'Empty markers leave all offers unchecked' );
+$differences = array( 'filter' => 'csv_changed' );
+$bulk( 'status', $differences );
+review_check( 0 === $batch['total'] && ! $batch['filtered_eligible'] && ! $export_offers( $differences )['lines'], 'An empty comparison never matches the full preview' );
 $bad_list( 'preview', array( 'mode' => 'include', 'codes' => $blank ) );
 foreach ( array( $blank . '=1+1', $blank . 'maybe', $blank . ',DA', substr( $blank, 0, -1 ), str_replace( 'Aprobare', 'Wrong column', $blank ) ) as $bad_csv ) {
 	$bad_list( 'preview', array( 'mode' => 'approve', 'codes' => $bad_csv ) );
@@ -720,7 +723,9 @@ foreach ( array( $blank . '=1+1', $blank . 'maybe', $blank . ',DA', substr( $bla
 $preview_offers( str_replace( ',', ';', $header ) . "CSV-OFFER-003;0,01;21,780;-50;\"Text; citat\"; x \nCSV-OFFER-110;21,78;21,78;0;DA;NU" );
 review_check( array( 1 ) === $batch['csv']['selected'] && '43.56' === $batch['rows'][0]['product']['current'], 'Decimal commas, quoted separators and case-insensitive markers cannot supply prices' );
 $preview_offers( str_replace( 'RON', 'EUR', $header ) . $chosen['lines'][1] . 'DA' );
-review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'], 'Different currency requires manual review' );
+$bulk( 'status', $differences );
+review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && 'EUR' === $batch['csv']['currency']
+	&& 'RON' === $batch['rows'][0]['product']['currency'], 'Different currencies are shown separately for manual review' );
 $preview_offers( $header . str_replace( '21.78', '0.01', $chosen['lines'][1] ) . 'DA' );
 review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && '21.78' === $batch['rows'][0]['product']['new'], 'Changed price is neither imported nor checked' );
 
@@ -743,10 +748,54 @@ $bulk( 'status', array( 'filter' => 'missing', 'sort_change' => 'desc' ) );
 review_check( 7 === $batch['csv']['marked'] && array( 1, 26, 100, 105 ) === $batch['csv']['selected']
 	&& ! $batch['csv']['changed'] && ! $batch['filtered_eligible'] && $prior === get_post_meta( $csv_ids[4] ), 'Only marked eligible offers preselect across batches and hidden pages, without writing prices' );
 
+// Change a supplier quote after export. An edited, unmarked amount and missing prices are not price changes.
+$quote_before = get_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, true );
+update_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, array( 'raw' => 1600.0 ) + $quote_before );
+$compare = array(
+	$first_csv['lines'][0] . 'DA', $first_csv['lines'][1] . 'X',
+	'CSV-OFFER-006,18.15,12,20,Unmarked,NU', 'CSV-OFFER-007,18.15,,20,Missing,X',
+	'CSV-OFFER-008,18.15,=1+1,20,Invalid,X', 'XC150512--,0,1,0,Excluded,DA',
+	'NOT-FOUND,0,1,0,Unknown,DA', $first_csv['lines'][0] . 'DA',
+);
+foreach ( array_slice( array_merge( $first_csv['lines'], $last_csv['lines'] ), 5 ) as $index => $line ) {
+	$compare[] = str_replace( '21.78', sprintf( '19.%02d', $index ), $line ) . 'DA';
+}
+$preview_offers( $header . implode( "\r\n", $compare ) );
+review_check( array( 2 ) === $batch['csv']['selected'] && array( 4, 5 ) === $batch['csv']['missing']
+	&& null === $batch['rows'][2]['csv_price'] && '' === $batch['rows'][4]['csv_price'], 'Missing, invalid and unmarked amounts stay out of the changed-price filter' );
+$bulk( 'status', $differences + array( 'restore' => 'yes', 'sort_change' => 'desc' ) );
+$positions = array_merge( array( 1 ), range( 9, 108 ) );
+review_check( $batch['csv']['can_compare'] && ! isset( $batch['csv']['prices'] ) && ! isset( $batch['state']['csv'] )
+	&& $positions === $batch['filtered_eligible'] && $positions === $batch['csv']['changed'] && 101 === $batch['total']
+	&& 5 === $batch['pages'] && '21.78' === $batch['rows'][0]['csv_price'] && '29.04' === $batch['rows'][0]['product']['new']
+	&& '18.15' === $batch['rows'][0]['product']['current'], 'Restored comparison keeps three distinct prices and only returns CSV amounts for the requested page' );
+$bulk( 'status', $differences + array( 'sort_change' => 'asc', 'page' => 5 ) );
+review_check( array( 1 ) === array_column( $batch['rows'], 'position' ) && '21.78' === $batch['rows'][0]['csv_price'], 'The CSV price follows its original position after sorting and paging' );
+$bulk( 'status', $differences + array( 'min_change' => '21' ) );
+review_check( 1 === $batch['total'] && array( 1 ) === $batch['filtered_eligible'] && array( 2 ) === $batch['csv']['selected'], 'Percentage bounds narrow the comparison without selecting changed offers' );
+$filtered = $export_offers( $differences + array( 'sort_change' => 'asc' ) );
+$tail = $export_offers( $differences + array( 'sort_change' => 'asc', 'offset' => $filtered['next'] ) );
+review_check( 100 === count( $filtered['lines'] ) && 1 === count( $tail['lines'] ) && 'CSV-OFFER-004' === $cells( $tail['lines'][0] )[0]
+	&& '29.04' === $cells( $tail['lines'][0] )[2] && '' === $cells( $tail['lines'][0] )[5], 'Filtered export uses recalculated proposals, never the old CSV amount or mark' );
+update_post_meta( $csv_ids[4], Schrack_Price_Approval::PENDING, $quote_before );
+$key = 'schrack_exclusion_batch_' . $user;
+$old_preview = get_option( $key );
+unset( $old_preview['csv']['prices'] );
+update_option( $key, $old_preview, false );
+$bulk( 'status', $differences );
+review_check( ! $batch['csv']['can_compare'] && '' === $batch['filter'] && null === $batch['rows'][0]['csv_price'], 'Older previews without stored amounts require a new CSV import' );
+
 $preview_offers( $header . $pending_codes[25] . ",0,21.78,0,Test,DA\n" . $pending_codes[10] . ',0,21.78,0,Test,' );
 review_check( array( 1 ) === $batch['csv']['selected'] && 2 === $batch['counts']['pending'], 'The unmarked offer remains reviewable' );
 $bad_list( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes' ) );
 $bulk( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes', 'selected' => wp_json_encode( $batch['csv']['selected'] ) ) );
 review_check( 1 === $batch['counts']['saved'] && 1 === $batch['counts']['unselected'] && null === $batch['csv']
 	&& $unchanged_offers[11] === get_post_meta( $pending_ids[10] ), 'Explicit confirmation still checks the exact server snapshot and leaves unselected offers untouched' );
+$preview_offers( $header . $pending_codes[10] . ',0,12.34,0,Test,DA' );
+$bulk( 'status', $differences );
+review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['filtered_eligible'] && '12.34' === $batch['rows'][0]['csv_price'], 'Changed offer requires a new selection' );
+$bulk( 'apply', $differences + $confirm_offers );
+review_check( 1 === $batch['counts']['saved'] && '' === $batch['filter'] && null === $batch['csv']
+	&& '21.78' === get_post_meta( $pending_ids[10], Schrack_Price_Approval::APPROVED, true )['price']
+	&& 21.78 === (float) get_post_meta( $pending_ids[10], '_price', true ), 'Manual approval from the comparison saves the recalculated price and clears the comparison filter' );
 echo "Price review integration checks passed.\n";

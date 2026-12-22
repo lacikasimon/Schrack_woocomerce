@@ -63,6 +63,7 @@ defined( 'ABSPATH' ) || exit;
 			<strong>Aprobarea va modifica prețurile de vânzare și costurile doar pentru produsele selectate.</strong>
 			<p>Poți încărca și un raport CSV al excluderilor automate sau un CSV exportat din previzualizare. Păstrează antetul. În coloana <strong>Aprobare</strong> scrie <strong>DA</strong>, <strong>IGEN</strong>, <strong>X</strong> sau <strong>1</strong> pentru ofertele dorite. Lasă celelalte celule din coloană goale.</p>
 			<p>Previzualizarea recalculează prețurile din ofertele salvate. Se bifează doar ofertele marcate și eligibile cu același preț propus și aceeași monedă. Poți modifica selecția înainte de confirmare. Importul CSV nu modifică prețurile.</p>
+			<p>În <strong>Rezultat</strong>, alege <strong>Marcate în CSV cu preț modificat</strong> pentru a compara prețul propus din fișier cu cel recalculat. Aceste oferte rămân nebifate până le selectezi tu.</p>
 			<p>Produsele excluse manual, prețurile protejate și ofertele fără o cantitate verificabilă sunt omise. Pentru cantități lipsă folosește aprobarea individuală. O ofertă nouă va necesita o nouă aprobare.</p>
 		</div>
 		<div class="spr-controls">
@@ -110,7 +111,12 @@ defined( 'ABSPATH' ) || exit;
 			</div>
 			<div class="spr-controls">
 				<button type="button" class="button button-primary" data-list="apply" disabled>Confirmă modificările</button>
-				<label>Rezultat <select data-list-filter><option value="">Toate pozițiile</option></select></label>
+				<label>Rezultat
+					<select data-list-filter>
+						<option value="">Toate pozițiile</option>
+						<option value="csv_changed" hidden>Marcate în CSV cu preț modificat</option>
+					</select>
+				</label>
 				<div class="spr-controls spr-pager">
 					<button type="button" class="button" data-list="previous" aria-label="Pagina anterioară din listă">‹</button>
 					<span data-list-page></span>
@@ -125,7 +131,8 @@ defined( 'ABSPATH' ) || exit;
 						<th data-manual-column>Înainte → după</th>
 						<th data-offer-column hidden>Ofertă / cantitate</th>
 						<th data-offer-column data-current-price hidden>Preț actual</th>
-						<th data-offer-column hidden>Preț nou propus</th>
+						<th data-csv-price hidden>Preț propus în CSV</th>
+						<th data-offer-column data-proposed-price hidden>Preț nou propus</th>
 						<th data-offer-column hidden>Variație (%)</th>
 						<th>Rezultat</th>
 					</tr></thead>

@@ -8,6 +8,8 @@
 	const form = get('[data-list-form]');
 	const { codes, mode, file } = form.elements;
 	const filter = get('[data-list-filter]');
+	const csvFilter = filter.querySelector('[value="csv_changed"]');
+	const csvFilterLabel = csvFilter.textContent;
 	const changeFilter = get('[data-change-filter]');
 	const { min_change: minChange, max_change: maxChange, sort_change: sortChange } = changeFilter.elements;
 	const limit = field => field.value.trim().replace('−', '-').replace(',', '.');
@@ -52,7 +54,6 @@
 		const ready = view?.state.mode === 'approve' && view.state.phase === 'ready';
 		get('[data-offer-selection]').hidden = !ready;
 		get('[data-offer-export]').hidden = !ready;
-		pageCheck.closest('th').hidden = !ready;
 		if (!ready) return;
 		const boxes = root.querySelectorAll('[data-offer-position]');
 		let checked = 0;
@@ -109,10 +110,12 @@
 		if (phase === 'ready') {
 			progress.textContent = 'Previzualizare finalizată. Verifică rezultatele înainte de confirmare.';
 			if (view.csv) {
-				const { marked, selected: initial, changed } = view.csv;
-				const skipped = marked - initial.length - changed.length;
+				const { marked, selected: initial, changed, missing = [] } = view.csv;
+				const skipped = marked - initial.length - changed.length - missing.length;
 				progress.textContent += ' Marcaje CSV: ' + marked + ' · Preselectate la import: ' + initial.length + '.';
-				if (changed.length) progress.textContent += ' Preț propus diferit sau lipsă ori monedă schimbată: ' + changed.length + '.';
+				if (!view.csv.can_compare) progress.textContent += ' Reîncarcă fișierul CSV original pentru a compara prețurile.';
+				else if (changed.length) progress.textContent += ' Preț propus sau monedă schimbată: ' + changed.length + '.';
+				if (missing.length) progress.textContent += ' Preț lipsă sau nevalid în CSV: ' + missing.length + '.';
 				if (skipped) progress.textContent += ' Poziții marcate neeligibile, duplicate sau fără produs unic accesibil: ' + skipped + '.';
 			}
 		}
@@ -142,14 +145,23 @@
 		if (!state.id) return;
 		const pricing = state.mode === 'approve';
 		const choosing = pricing && state.phase === 'ready';
+		const comparing = choosing && view.csv?.can_compare;
 		changeFilter.hidden = !pricing;
 		get('table').classList.toggle('spe-offers', pricing);
 		get('[data-manual-column]').hidden = pricing;
 		root.querySelectorAll('[data-offer-column]').forEach(th => { th.hidden = !pricing; });
+		pageCheck.closest('th').hidden = !choosing;
 		get('[data-current-price]').textContent = ['apply', 'done'].includes(state.phase) ? 'Preț la previzualizare' : 'Preț actual';
+		get('[data-csv-price]').hidden = !comparing;
+		get('[data-proposed-price]').textContent = comparing ? 'Preț propus acum' : 'Preț nou propus';
 		labels.pending = pricing ? (state.phase === 'apply' ? 'De aprobat' : 'Eligibile') : 'De modificat';
 		labels.saved = pricing ? 'Aprobate' : 'Salvate';
 		for (const opt of filter.options) {
+			if (opt === csvFilter) {
+				opt.hidden = opt.disabled = !comparing;
+				opt.textContent = comparing ? csvFilterLabel + ' (' + view.csv.changed.length + ')' : csvFilterLabel;
+				continue;
+			}
 			if (opt.value) opt.textContent = labels[opt.value];
 			opt.hidden = (pricing && opt.value === 'unchanged') || (!pricing && ['ineligible', 'unselected'].includes(opt.value));
 		}
@@ -190,6 +202,10 @@
 				const basis = p?.unit ? quantity.format(p.unit) + ' ' + p.measure : '?';
 				add(tr, 'td', p?.raw ? amount(p.raw, p.currency) + ' / ' + basis : '—');
 				add(tr, 'td', amount(p?.current, p?.currency));
+				if (comparing) {
+					const csvPrice = add(tr, 'td', row.csv_price === null ? 'Nemarcat' : amount(row.csv_price, view.csv.currency));
+					if (changedOffers.has(row.position)) csvPrice.className = 'spe-held';
+				}
 				const proposal = add(tr, 'td', amount(p?.new, p?.currency));
 				const delta = add(tr, 'td', variation(p?.change_percent));
 				delta.className = 'spe-percent';
@@ -206,12 +222,14 @@
 			const status = add(tr, 'td', labels[row.status]);
 			status.className = 'spe-' + row.status;
 			if (p?.reason) add(status, 'div', p.reason).className = 'spe-held';
-			if (changedOffers.has(row.position)) {
+			if (comparing && row.csv_price === '') {
+				add(status, 'strong', 'Preț lipsă sau nevalid în CSV.').className = 'spe-held';
+			} else if (changedOffers.has(row.position)) {
 				add(status, 'strong', 'Verifică oferta. Prețul propus sau moneda diferă de datele din CSV.').className = 'spe-held';
 			}
 			body.append(tr);
 		}
-		if (!view.rows.length) add(add(body, 'tr', ''), 'td', 'Niciun rezultat pentru acest filtru.').colSpan = choosing ? 9 : (pricing ? 8 : 5);
+		if (!view.rows.length) add(add(body, 'tr', ''), 'td', 'Niciun rezultat pentru acest filtru.').colSpan = root.querySelectorAll('thead th:not([hidden])').length;
 		get('tbody').replaceChildren(body);
 	}
 
@@ -330,7 +348,8 @@
 			const next = await readResult(response);
 			// A failed refresh must never let a new filter select rows from the old result.
 			range = requestedRange;
-			displayedFilter = data.get('filter');
+			displayedFilter = next.filter;
+			filter.value = displayedFilter;
 			if (!view && next.source !== undefined) {
 				original = next.source;
 				if (!codes.value) {
