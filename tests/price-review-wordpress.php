@@ -591,7 +591,23 @@ foreach ( array( 4 => 50.0, 5 => 0.0, 6 => -50.0 ) as $index => $expected ) {
 	review_check( $expected === $batch['rows'][ $index ]['product']['change_percent'], 'Increase, flat or decrease as a percentage' );
 }
 $bulk( 'status', array( 'filter' => 'ineligible' ) );
-review_check( ! $batch['rows'] && range( 1, 29 ) === $batch['eligible'], 'Selection options are independent of page and display filter' );
+review_check( ! $batch['rows'] && ! $batch['filtered_eligible'] && range( 1, 29 ) === $batch['eligible'], 'Full selection and filtered selection are independent' );
+$negative_positions = array_values( array_diff( range( 1, 29 ), array( 5, 6 ) ) );
+$bulk( 'status', array( 'filter' => 'pending', 'max_change' => '-0,01', 'sort_change' => 'desc' ) );
+review_check( 27 === $batch['total'] && 2 === $batch['pages'] && 7 === $batch['rows'][0]['position']
+	&& $negative_positions === $batch['filtered_eligible'], 'A negative bound includes all matching pages, with numeric descending sort' );
+$bulk( 'status', array( 'max_change' => '-0.01', 'sort_change' => 'asc', 'page' => 2 ) );
+review_check( array( 29, 7 ) === array_column( $batch['rows'], 'position' ) && $negative_positions === $batch['filtered_eligible'], 'Stable tie order and page two of the ascending result' );
+$bulk( 'status', array( 'min_change' => '0', 'max_change' => '+50,000000', 'sort_change' => 'asc' ) );
+review_check( array( 6, 5 ) === array_column( $batch['rows'], 'position' ) && array( 5, 6 ) === $batch['filtered_eligible'], 'Both bounds are inclusive and selection uses original positions' );
+$bulk( 'status', array( 'min_change' => '0', 'max_change' => '0' ) );
+review_check( array( 6 ) === $batch['filtered_eligible'], 'Zero is a filter, not an empty input' );
+$bulk( 'status', array( 'min_change' => '50.01' ) );
+review_check( 0 === $batch['total'] && ! $batch['rows'] && ! $batch['filtered_eligible'], 'No matches cannot select the whole preview' );
+foreach ( array( array( 'min_change' => '3', 'max_change' => '2' ), array( 'max_change' => '0abc' ), array( 'min_change' => array( 0 ) ), array( 'sort_change' => 'invalid' ) ) as $bad_filter ) {
+	$bad_list( 'status', $bad_filter );
+	$bad_list( 'apply', $bad_filter + $confirm_offers );
+}
 $omitted = array( 5, 11, 26, 28 );
 $selected = array_values( array_diff( $batch['eligible'], $omitted ) );
 foreach ( $omitted as $position ) {
@@ -618,6 +634,17 @@ foreach ( $pending_ids as $index => $id ) {
 		review_check( $unchanged_offers[ $index + 1 ] === get_post_meta( $id ), 'Unselected prices and pending offers stay untouched' );
 	}
 }
-$preview_offers( $pending_codes[4] . "\n" . $pending_codes[25] );
+$preview_offers( $pending_codes[4] . "\n" . $pending_codes[25] . "\nXC150512--\nNOT-FOUND" );
 review_check( array( 1, 2 ) === $batch['eligible'], 'Unselected products can be previewed again' );
+$bulk( 'status', array( 'sort_change' => 'asc' ) );
+review_check( array( 2, 1, 3, 4 ) === array_column( $batch['rows'], 'position' ), 'Unavailable percentages come last in ascending order' );
+$bulk( 'status', array( 'sort_change' => 'desc' ) );
+review_check( array( 1, 2, 3, 4 ) === array_column( $batch['rows'], 'position' ), 'Unavailable percentages come last in descending order' );
+$bulk( 'status', array( 'min_change' => '-100', 'filter' => 'ineligible' ) );
+review_check( 0 === $batch['total'] && ! $batch['filtered_eligible'], 'Missing percentages are excluded by a numeric range' );
+$bulk( 'status', array( 'min_change' => '50', 'sort_change' => 'desc' ) );
+review_check( array( 1 ) === $batch['filtered_eligible'], 'Only the increase matches' );
+$bulk( 'apply', array( 'selected' => wp_json_encode( $batch['filtered_eligible'] ), 'min_change' => '50' ) + $confirm_offers );
+review_check( 1 === $batch['counts']['saved'] && 1 === $batch['counts']['unselected'] && 1 === $batch['total']
+	&& $unchanged_offers[26] === get_post_meta( $pending_ids[25] ), 'Applying the filtered positions leaves all other products untouched' );
 echo "Price review integration checks passed.\n";

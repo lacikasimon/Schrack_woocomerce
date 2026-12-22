@@ -1538,6 +1538,9 @@
 #schrack-price-review .spe-saved { color: #00733e; }
 #schrack-price-review [data-list-results] .spr-table { max-height: 480px; }
 #schrack-price-review [data-list-results] .spe-offers { min-width: 1080px; }
+#schrack-price-review [data-change-filter] { background: #f6f7f7; padding: 12px; }
+#schrack-price-review [data-change-filter] input { width: 8em; }
+#schrack-price-review [data-change-summary] { font-weight: 600; }
 #schrack-price-review [data-list-results] th { position: sticky; top: 0; background: #fff; }
 #schrack-price-review [data-list-results] .spe-check { width: 2rem; text-align: center; }
 #schrack-price-review [data-list-results] .spe-check input { margin: 0; }

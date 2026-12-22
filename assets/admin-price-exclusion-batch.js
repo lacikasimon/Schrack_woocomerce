@@ -8,6 +8,14 @@
 	const form = get('[data-list-form]');
 	const { codes, mode, file } = form.elements;
 	const filter = get('[data-list-filter]');
+	const changeFilter = get('[data-change-filter]');
+	const { min_change: minChange, max_change: maxChange, sort_change: sortChange } = changeFilter.elements;
+	const limit = field => field.value.trim().replace('−', '-').replace(',', '.');
+	const rangeInput = () => ({ min_change: limit(minChange), max_change: limit(maxChange), sort_change: sortChange.value });
+	let range = { min_change: '', max_change: '', sort_change: '' };
+	let displayedFilter = '';
+	const rangeDirty = () => view?.state.mode === 'approve' && (range.min_change !== limit(minChange)
+		|| range.max_change !== limit(maxChange) || range.sort_change !== sortChange.value);
 	const pageCheck = get('[data-select-page]');
 	const selected = new Set();
 	const error = get('[data-list-error]');
@@ -54,12 +62,17 @@
 		pageCheck.disabled = locked || !boxes.length;
 		pageCheck.checked = checked > 0 && checked === boxes.length;
 		pageCheck.indeterminate = checked > 0 && checked < boxes.length;
+		const matches = view.filtered_eligible;
+		const inside = matches.reduce((count, position) => count + Number(selected.has(position)), 0);
+		const outside = selected.size - inside;
+		control('select-filtered').disabled = locked || !matches.length;
+		control('select-filtered').textContent = 'Selectează doar ofertele filtrate (' + matches.length + ')';
 		control('select-all').disabled = locked || selected.size === view.eligible.length;
 		control('clear-selection').disabled = locked || !selected.size;
 		control('apply').disabled = locked || !selected.size;
 		control('apply').textContent = 'Aprobă prețurile selectate (' + selected.size + ')';
 		get('[data-selected-count]').textContent = 'Selectate: ' + selected.size + ' din ' + view.eligible.length
-			+ ' · Pe pagina curentă: ' + checked;
+			+ ' · Pe pagina curentă: ' + checked + (outside ? ' · În afara filtrului: ' + outside : '');
 	}
 
 	function controls() {
@@ -76,13 +89,17 @@
 		control('resume').disabled = busy || failures > 0 || dirty();
 		control('apply').disabled = locked || failures > 0 || phase !== 'ready' || !view.counts.pending || dirty();
 		control('apply').hidden = phase === 'apply' || phase === 'done';
-		filter.disabled = locked;
-		control('previous').disabled = locked || !view || view.page <= 1;
-		control('next').disabled = locked || !view || view.page >= view.pages;
+		const editingRange = rangeDirty();
+		for (const field of changeFilter.elements) field.disabled = locked;
+		filter.disabled = locked || editingRange;
+		control('previous').disabled = locked || editingRange || !view || view.page <= 1;
+		control('next').disabled = locked || editingRange || !view || view.page >= view.pages;
 		get('[data-list-dirty]').hidden = !dirty();
-		selectionControls(locked || failures > 0 || dirty());
+		selectionControls(locked || failures > 0 || dirty() || editingRange || displayedFilter !== filter.value);
 		if (!view) return;
 		const { state, counts } = view;
+		get('[data-change-summary]').textContent = editingRange ? 'Aplică filtrul pentru a actualiza rezultatele.'
+			: 'Rezultate: ' + view.total + ' din ' + state.total;
 		if (phase === 'idle') progress.textContent = '';
 		if (phase === 'ready') progress.textContent = 'Previzualizare finalizată. Verifică rezultatele înainte de confirmare.';
 		if (phase === 'done') {
@@ -111,6 +128,7 @@
 		if (!state.id) return;
 		const pricing = state.mode === 'approve';
 		const choosing = pricing && state.phase === 'ready';
+		changeFilter.hidden = !pricing;
 		get('table').classList.toggle('spe-offers', pricing);
 		get('[data-manual-column]').hidden = pricing;
 		root.querySelectorAll('[data-offer-column]').forEach(th => { th.hidden = !pricing; });
@@ -160,6 +178,7 @@
 				const proposal = add(tr, 'td', amount(p?.new, p?.currency));
 				const delta = add(tr, 'td', variation(p?.change_percent));
 				delta.className = 'spe-percent';
+				if (Number.isFinite(p?.change_percent)) delta.title = precisePercent.format(p.change_percent) + '%';
 				if (p?.new && p.current !== '' && Number(p.new) > Number(p.current)) {
 					add(proposal, 'strong', 'Creștere').className = 'spe-held';
 				}
@@ -189,7 +208,7 @@
 		else if (running && active()) timer = setTimeout(() => send('step'), 200);
 	}
 
-	async function send(action, page = view?.page || 1) {
+	async function send(action, page = view?.page || 1, requestedRange = range) {
 		if (busy || document.hidden) return;
 		const focused = document.activeElement;
 		clearTimeout(timer);
@@ -200,7 +219,7 @@
 		const data = new URLSearchParams({
 			action: 'schrack_price_review', nonce: root.closest('#schrack-price-review').dataset.nonce,
 			operation: 'bulk_' + action, job: view?.state.id || '', revision: view?.state.revision || 0,
-			mode: mode.value, page, filter: filter.value
+			mode: mode.value, page, filter: filter.value, ...requestedRange
 		});
 		if (action === 'preview') data.set('codes', codes.value);
 		if (action === 'apply') {
@@ -216,6 +235,9 @@
 			const result = await response.json();
 			if (!response.ok || !result.success) throw new Error(result?.data?.message || 'Cerere refuzată.');
 			const next = result.data;
+			// A failed refresh must never let a new filter select rows from the old result.
+			range = requestedRange;
+			displayedFilter = data.get('filter');
 			if (!view && next.source !== undefined) {
 				original = next.source;
 				if (!codes.value) {
@@ -274,6 +296,29 @@
 	});
 	codes.addEventListener('input', controls);
 	mode.addEventListener('change', controls);
+	function validateRange() {
+		for (const field of [minChange, maxChange]) {
+			const value = limit(field);
+			field.setCustomValidity(!value || /^[+-]?[0-9]{1,15}(?:\.[0-9]{1,6})?$/.test(value)
+				? '' : 'Introdu un procent cu cel mult șase zecimale.');
+		}
+		if (limit(minChange) && limit(maxChange) && Number(limit(minChange)) > Number(limit(maxChange))) {
+			maxChange.setCustomValidity('Variația maximă trebuie să fie cel puțin egală cu cea minimă.');
+		}
+		controls();
+	}
+	changeFilter.addEventListener('input', validateRange);
+	changeFilter.addEventListener('submit', event => {
+		event.preventDefault();
+		if (busy || running || !view || document.hidden) return;
+		send('status', 1, rangeInput());
+	});
+	sortChange.addEventListener('change', () => changeFilter.requestSubmit());
+	control('reset-change').addEventListener('click', () => {
+		minChange.value = maxChange.value = sortChange.value = '';
+		validateRange();
+		changeFilter.requestSubmit();
+	});
 	filter.addEventListener('change', () => send('status', 1));
 	get('tbody').addEventListener('change', event => {
 		const box = event.target.closest('[data-offer-position]');
@@ -295,6 +340,11 @@
 		for (const position of view.eligible) selected.add(position);
 		controls();
 	});
+	control('select-filtered').addEventListener('click', () => {
+		selected.clear();
+		for (const position of view.filtered_eligible) selected.add(position);
+		controls();
+	});
 	control('clear-selection').addEventListener('click', () => {
 		selected.clear();
 		controls();
@@ -308,7 +358,7 @@
 		send('preview', 1);
 	});
 	control('apply').addEventListener('click', () => {
-		if (busy || running || dirty() || view.state.phase !== 'ready') return;
+		if (busy || running || dirty() || rangeDirty() || view.state.phase !== 'ready') return;
 		if (view.state.mode === 'approve' && !selected.size) return;
 		const message = view.state.mode === 'approve'
 			? 'Ai verificat ofertele și cantitățile? Aprobi costurile și prețurile selectate pe toate paginile, inclusiv cele ascunse de filtru? Produse selectate: ' + selected.size + ' din ' + view.counts.pending + '. Prețurile de vânzare se vor actualiza imediat.'

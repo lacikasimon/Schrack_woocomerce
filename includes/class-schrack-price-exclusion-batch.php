@@ -148,10 +148,12 @@ final class Schrack_Price_Exclusion_Batch {
 			status varchar(16) NOT NULL,
 			product_id bigint(20) unsigned NOT NULL DEFAULT 0,
 			details longtext NULL,
+			change_percent decimal(40,6) NULL,
 			PRIMARY KEY (owner_id,position_no),
 			KEY job_status (job_id,status,position_no),
 			KEY job_product (job_id,product_id)
 		) ENGINE=InnoDB {$collate}" ) );
+		$this->ensure_percent_column();
 		$id = wp_generate_uuid4();
 		$this->check( $wpdb->query( 'START TRANSACTION' ) );
 		try {
@@ -168,7 +170,48 @@ final class Schrack_Price_Exclusion_Batch {
 			$wpdb->query( 'ROLLBACK' );
 			throw $error;
 		}
-		return array( 'id' => $id, 'revision' => 0, 'phase' => 'scan', 'mode' => $mode, 'total' => count( $rows ) );
+		return array( 'id' => $id, 'revision' => 0, 'phase' => 'scan', 'mode' => $mode, 'total' => count( $rows ), 'percent_ready' => true );
+	}
+
+	/** Keep the sortable value separate from the exact offer snapshot used for approval. */
+	private static function percentage( ?array $product ): ?float {
+		$current = Schrack_Price_Unit::positive( $product['current'] ?? null );
+		$new     = Schrack_Price_Unit::positive( $product['new'] ?? null );
+		$percent = $current && $new ? ( $new - $current ) / $current * 100 : null;
+		return null !== $percent && is_finite( $percent ) ? round( $percent, 6 ) : null;
+	}
+
+	private function ensure_percent_column(): void {
+		global $wpdb;
+		if ( ! $this->check( $wpdb->get_var( "SHOW COLUMNS FROM {$this->table} WHERE Field='change_percent'" ) ) ) {
+			$this->check( $wpdb->query( "ALTER TABLE {$this->table} ADD COLUMN change_percent decimal(40,6) NULL" ) );
+		}
+	}
+
+	/** Upgrade only this manager's earlier preview, using saved prices even if the catalog changed. */
+	private function upgrade_percentages( string $job ): void {
+		global $wpdb;
+		$this->ensure_percent_column();
+		$cursor = 0;
+		do {
+			$rows = $this->check( $wpdb->get_results( $wpdb->prepare(
+				"SELECT position_no,details FROM {$this->table} WHERE job_id=%s AND position_no>%d
+				AND details IS NOT NULL ORDER BY position_no LIMIT %d", $job, $cursor, self::SCAN_SIZE
+			) ) );
+			$cases = array();
+			$start = $cursor;
+			foreach ( $rows as $row ) {
+				$cursor = (int) $row->position_no;
+				$value = self::percentage( json_decode( $row->details, true, 16, JSON_THROW_ON_ERROR ) );
+				if ( null !== $value ) {
+					$cases[] = $wpdb->prepare( 'WHEN %d THEN %f', $cursor, $value );
+				}
+			}
+			if ( $cases ) {
+				$where = $wpdb->prepare( 'job_id=%s AND position_no>%d AND position_no<=%d', $job, $start, $cursor );
+				$this->check( $wpdb->query( "UPDATE {$this->table} SET change_percent=CASE position_no " . implode( ' ', $cases ) . " END WHERE {$where}" ) );
+			}
+		} while ( count( $rows ) === self::SCAN_SIZE );
 	}
 
 	/** Exact SKU or supplier code. One product may match both fields. */
@@ -310,9 +353,11 @@ final class Schrack_Price_Exclusion_Batch {
 					if ( $product ) {
 						$seen[ $id ] = true;
 					}
-					$this->check( $wpdb->update( $this->table, array(
-						'status' => $result, 'product_id' => $product ? $id : 0, 'details' => $details,
-					), $where ) );
+					$values = array( 'status' => $result, 'product_id' => $product ? $id : 0, 'details' => $details );
+					if ( $pricing ) {
+						$values['change_percent'] = self::percentage( $product );
+					}
+					$this->check( $wpdb->update( $this->table, $values, $where ) );
 				}
 				if ( microtime( true ) >= $deadline ) {
 					break;
@@ -327,12 +372,43 @@ final class Schrack_Price_Exclusion_Batch {
 		}
 	}
 
-	private function view( array $state, array $input ): array {
+	private static function percent_limit( mixed $value ): ?float {
+		if ( ! is_string( $value ) && ! is_int( $value ) && ! is_float( $value ) ) {
+			throw new RuntimeException( 'Procent nevalid.' );
+		}
+		$text = trim( (string) $value );
+		if ( '' === $text ) {
+			return null;
+		}
+		if ( ! preg_match( '/^[+-]?[0-9]{1,15}(?:[.,][0-9]{1,6})?$/D', $text ) ) {
+			throw new RuntimeException( 'Introdu un procent cu cel mult șase zecimale.' );
+		}
+		return (float) str_replace( ',', '.', $text );
+	}
+
+	/** Validate display parameters before an apply request can change any data. */
+	private static function percent_filter( array $input ): array {
+		$min  = self::percent_limit( $input['min_change'] ?? '' );
+		$max  = self::percent_limit( $input['max_change'] ?? '' );
+		$sort = $input['sort_change'] ?? '';
+		if ( null !== $min && null !== $max && $min > $max ) {
+			throw new RuntimeException( 'Variația minimă nu poate depăși variația maximă.' );
+		}
+		if ( ! in_array( $sort, array( '', 'asc', 'desc' ), true ) ) {
+			throw new RuntimeException( 'Ordinea de sortare nu este validă.' );
+		}
+		return compact( 'min', 'max', 'sort' );
+	}
+
+	private function view( array $state, array $input, array $range ): array {
 		global $wpdb;
 		$counts = array_fill_keys( self::STATUSES, 0 );
 		$rows   = array();
 		$page   = 1;
 		$pages  = 1;
+		$total  = 0;
+		$filtered_eligible = array();
+		$eligible = 'ready' === $state['phase'] && 'approve' === $state['mode'] ? $this->eligible_positions( $state ) : array();
 		if ( $state['id'] ) {
 			$groups = $this->check( $wpdb->get_results( $wpdb->prepare(
 				"SELECT status,COUNT(*) AS total FROM {$this->table} WHERE job_id=%s GROUP BY status", $state['id']
@@ -344,26 +420,48 @@ final class Schrack_Price_Exclusion_Batch {
 				throw new RuntimeException( 'Lista salvată este incompletă. Reia previzualizarea.' );
 			}
 			$filter = $input['filter'] ?? '';
-			$where  = $wpdb->prepare( 'job_id=%s', $state['id'] );
+			$where  = $wpdb->prepare( 'owner_id=%d AND job_id=%s', $this->owner, $state['id'] );
 			$total  = $state['total'];
+			$order  = 'position_no';
+			$column = '';
 			if ( is_string( $filter ) && isset( $counts[ $filter ] ) ) {
 				$where .= $wpdb->prepare( ' AND status=%s', $filter );
 				$total = $counts[ $filter ];
 			}
+			if ( 'approve' === $state['mode'] ) {
+				$column = ',change_percent';
+				if ( null !== $range['min'] ) {
+					$where .= $wpdb->prepare( ' AND change_percent >= %f', $range['min'] );
+				}
+				if ( null !== $range['max'] ) {
+					$where .= $wpdb->prepare( ' AND change_percent <= %f', $range['max'] );
+				}
+				if ( '' !== $range['sort'] ) {
+					$direction = 'asc' === $range['sort'] ? 'ASC' : 'DESC';
+					$order = "change_percent IS NULL, change_percent {$direction}, position_no";
+				}
+				if ( null !== $range['min'] || null !== $range['max'] ) {
+					$total = (int) $this->check( $wpdb->get_var( "SELECT COUNT(*) FROM {$this->table} WHERE {$where}" ) );
+					if ( $eligible && $total ) {
+						$filtered_eligible = array_map( 'intval', $this->check( $wpdb->get_col(
+							"SELECT position_no FROM {$this->table} WHERE {$where} AND status='pending' ORDER BY position_no"
+						) ) );
+					}
+				} elseif ( '' === $filter || 'pending' === $filter ) {
+					$filtered_eligible = $eligible;
+				}
+			}
 			$pages = max( 1, (int) ceil( $total / self::PAGE_SIZE ) );
 			$page  = min( $pages, max( 1, absint( $input['page'] ?? 1 ) ) );
 			$items = $this->check( $wpdb->get_results( $wpdb->prepare(
-				"SELECT position_no,code,status,details FROM {$this->table} WHERE {$where} ORDER BY position_no LIMIT %d OFFSET %d",
+				"SELECT position_no,code,status,details{$column} FROM {$this->table} WHERE {$where} ORDER BY {$order} LIMIT %d OFFSET %d",
 				self::PAGE_SIZE, ( $page - 1 ) * self::PAGE_SIZE
 			) ) );
 			foreach ( $items as $item ) {
 				$product = $item->details ? json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR ) : null;
 				unset( $product['plan'] );
 				if ( $product && 'approve' === $state['mode'] ) {
-					$current = Schrack_Price_Unit::positive( $product['current'] );
-					$new     = Schrack_Price_Unit::positive( $product['new'] );
-					$percent = $current && $new ? ( $new - $current ) / $current * 100 : null;
-					$product['change_percent'] = null !== $percent && is_finite( $percent ) ? round( $percent, 6 ) : null;
+					$product['change_percent'] = null === $item->change_percent ? null : (float) $item->change_percent;
 				}
 				$rows[] = array(
 					'position' => (int) $item->position_no,
@@ -373,8 +471,7 @@ final class Schrack_Price_Exclusion_Batch {
 				);
 			}
 		}
-		$eligible = 'ready' === $state['phase'] && 'approve' === $state['mode'] ? $this->eligible_positions( $state ) : array();
-		return compact( 'state', 'counts', 'rows', 'page', 'pages', 'eligible' );
+		return compact( 'state', 'counts', 'rows', 'page', 'pages', 'total', 'eligible', 'filtered_eligible' );
 	}
 
 	/** Called by the authenticated price-review handler under the same writer lock. */
@@ -384,8 +481,15 @@ final class Schrack_Price_Exclusion_Batch {
 		wp_cache_delete( $key, 'options' );
 		$state = get_option( $key, array( 'id' => '', 'phase' => 'idle', 'revision' => 0 ) );
 		$op = $input['operation'];
+		$mode = 'bulk_preview' === $op ? ( $input['mode'] ?? '' ) : ( $state['mode'] ?? '' );
+		$range = self::percent_filter( 'approve' === $mode ? $input : array() );
+		if ( 'bulk_preview' !== $op && 'approve' === $mode && empty( $state['percent_ready'] ) ) {
+			$this->upgrade_percentages( $state['id'] );
+			$state['percent_ready'] = true;
+			update_option( $key, $state, false );
+		}
 		if ( 'bulk_status' === $op ) {
-			$view = $this->view( $state, $input );
+			$view = $this->view( $state, $input, $range );
 			if ( $state['id'] && 'yes' === ( $input['restore'] ?? '' ) ) {
 				$codes = $this->check( $wpdb->get_col( $wpdb->prepare(
 					"SELECT code FROM {$this->table} WHERE job_id=%s ORDER BY position_no", $state['id']
@@ -412,6 +516,6 @@ final class Schrack_Price_Exclusion_Batch {
 		if ( ! update_option( $key, $state, false ) ) {
 			throw new RuntimeException( 'Progresul listei nu a putut fi salvat. Verifică starea actuală.' );
 		}
-		return $this->view( $state, $input );
+		return $this->view( $state, $input, $range );
 	}
 }

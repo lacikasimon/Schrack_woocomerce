@@ -75,11 +75,30 @@ defined( 'ABSPATH' ) || exit;
 			<h3 data-list-title></h3>
 			<dl class="spr-counts" data-list-counts></dl>
 			<p data-list-dirty hidden>Lista sau operația diferă de previzualizare. Rulează o previzualizare nouă înainte de confirmare.</p>
+			<form class="spr-controls" data-change-filter hidden>
+				<label>Variație minimă (%)
+					<input type="text" name="min_change" inputmode="decimal" placeholder="−10" maxlength="23" autocomplete="off">
+				</label>
+				<label>Variație maximă (%)
+					<input type="text" name="max_change" inputmode="decimal" placeholder="10" maxlength="23" autocomplete="off">
+				</label>
+				<button type="submit" class="button">Filtrează</button>
+				<button type="button" class="button-link" data-list="reset-change">Resetează variația</button>
+				<label>Ordine
+					<select name="sort_change">
+						<option value="">Ordinea din listă</option>
+						<option value="asc">Variație crescătoare</option>
+						<option value="desc">Variație descrescătoare</option>
+					</select>
+				</label>
+				<span role="status" data-change-summary></span>
+			</form>
 			<div class="spr-controls" data-offer-selection hidden>
 				<strong role="status" data-selected-count></strong>
+				<button type="button" class="button" data-list="select-filtered">Selectează doar ofertele filtrate</button>
 				<button type="button" class="button" data-list="select-all">Selectează toate ofertele eligibile de pe toate paginile</button>
 				<button type="button" class="button" data-list="clear-selection">Deselectează tot</button>
-				<span class="description">Bifa din antet se aplică doar paginii curente. Selecția se păstrează la filtrare și paginare.</span>
+				<span class="description">Bifa din antet se aplică doar paginii curente. Filtrarea păstrează selecția. „Selectează doar ofertele filtrate” o înlocuiește cu rezultatele eligibile de pe toate paginile.</span>
 			</div>
 			<div class="spr-controls">
 				<button type="button" class="button button-primary" data-list="apply" disabled>Confirmă modificările</button>
