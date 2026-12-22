@@ -692,18 +692,61 @@ $range = array( 'filter' => 'pending', 'min_change' => '20,0', 'max_change' => '
 $first_csv = $export_offers( $range );
 $last_csv = $export_offers( $range + array( 'offset' => $first_csv['next'] ) );
 $lines = array_map( $cells, array_merge( $first_csv['lines'], $last_csv['lines'] ) );
-review_check( 'SKU,Preț actual (RON),Preț nou propus (RON),Variație (%),Motivul excluderii' === $first_csv['header']
+review_check( 'SKU,Preț actual (RON),Preț nou propus (RON),Variație (%),Motivul excluderii,Aprobare' === $first_csv['header']
 	&& 100 === $first_csv['next'] && ! $last_csv['next'] && array_slice( $csv_codes, 3, 105 ) === array_column( $lines, 0 )
-	&& array( '18.15', '21.78', '20', $batch['rows'][3]['product']['reason'] ) === array_slice( $lines[0], 1 ), 'All filtered products, stable ties across pages and exact preview values' );
+	&& array( '18.15', '21.78', '20', $batch['rows'][3]['product']['reason'], '' ) === array_slice( $lines[0], 1 ), 'All filtered products, stable ties across pages and blank approval column' );
 review_check( ! $export_offers( array( 'filter' => 'ineligible' ) )['lines'], 'An empty filter cannot export all products' );
 update_post_meta( $csv_ids[1], '_price', '7.00' );
 $original = get_post_meta( $csv_ids[1] );
 $chosen = $export_offers( array( 'scope' => 'selected', 'selected' => '[3,110,111,1]', 'new' => '0.01' ) + $range );
 $lines = array_map( $cells, $chosen['lines'] );
+review_check( $chosen['header'] === $first_csv['header'] && array_fill( 0, 4, '' ) === array_column( $lines, 5 ), 'Exporting selected offers never implies approval' );
 review_check( array( 'CSV-OFFER-001', 'CSV-OFFER-110', 'CSV-OFFER-003', 'CSV-OFFER-111' ) === array_column( $lines, 0 )
 	&& array( '50', '0', '-50', '-50' ) === array_column( $lines, 3 ) && '14.52' === $lines[0][1] && '21.78' === $lines[0][2], 'Hidden selections use preview prices and signed sort order' );
 $bulk( 'status' );
 review_check( $before === $batch && $original === get_post_meta( $csv_ids[1] ), 'Preview export neither approves nor changes state or prices' );
-$preview_offers( $chosen['header'] . "\n" . str_replace( '21.78', '0.01', $chosen['lines'][1] ) );
-review_check( 1 === $batch['state']['total'] && '21.78' === $batch['rows'][0]['product']['new'], 'Only the SKU column is used on reimport' );
+$legacy = str_replace( ',Aprobare', '', $chosen['header'] ) . "\n" . substr( $chosen['lines'][1], 0, -1 );
+$preview_offers( str_replace( '21.78', '0.01', $legacy ) );
+review_check( null === $batch['csv'] && 1 === $batch['state']['total'] && '21.78' === $batch['rows'][0]['product']['new'], 'Legacy five-column reports still use only SKUs' );
+
+$header = $chosen['header'] . "\r\n";
+$blank = $header . implode( "\r\n", $chosen['lines'] );
+$preview_offers( $blank );
+review_check( ! $batch['csv']['selected'] && ! $batch['csv']['marked'], 'Empty markers leave all offers unchecked' );
+$bad_list( 'preview', array( 'mode' => 'include', 'codes' => $blank ) );
+foreach ( array( $blank . '=1+1', $blank . 'maybe', $blank . ',DA', substr( $blank, 0, -1 ), str_replace( 'Aprobare', 'Wrong column', $blank ) ) as $bad_csv ) {
+	$bad_list( 'preview', array( 'mode' => 'approve', 'codes' => $bad_csv ) );
+}
+$preview_offers( str_replace( ',', ';', $header ) . "CSV-OFFER-003;0,01;21,780;-50;\"Text; citat\"; x \nCSV-OFFER-110;21,78;21,78;0;DA;NU" );
+review_check( array( 1 ) === $batch['csv']['selected'] && '43.56' === $batch['rows'][0]['product']['current'], 'Decimal commas, quoted separators and case-insensitive markers cannot supply prices' );
+$preview_offers( str_replace( 'RON', 'EUR', $header ) . $chosen['lines'][1] . 'DA' );
+review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'], 'Different currency requires manual review' );
+$preview_offers( $header . str_replace( '21.78', '0.01', $chosen['lines'][1] ) . 'DA' );
+review_check( ! $batch['csv']['selected'] && array( 1 ) === $batch['csv']['changed'] && '21.78' === $batch['rows'][0]['product']['new'], 'Changed price is neither imported nor checked' );
+
+$marked = array_merge( $first_csv['lines'], $last_csv['lines'] );
+foreach ( array( 1 => 'da', 2 => '0', 3 => 'NEM', 26 => ' Igen ', 100 => 'x', 105 => '1' ) as $position => $marker ) {
+	$marked[ $position - 1 ] .= $marker;
+}
+$prior = get_post_meta( $csv_ids[4] );
+$marked[] = $marked[0];
+$marked[] = 'NOT-FOUND,0,21.78,1,Unknown,DA';
+$marked[] = 'XC150512--,0,21.78,1,Excluded,DA';
+$bulk( 'preview', array( 'mode' => 'approve', 'codes' => "\xEF\xBB\xBF" . $header . implode( "\r\n", $marked ) ) );
+$bulk( 'step' );
+review_check( 'scan' === $batch['state']['phase'] && null === $batch['csv'] && ! isset( $batch['state']['csv'] ), 'Partial scans never offer selections or expose imported price data' );
+$bulk( 'status', array( 'restore' => 'yes' ) );
+while ( 'scan' === $batch['state']['phase'] ) {
+	$bulk( 'step' );
+}
+$bulk( 'status', array( 'filter' => 'missing', 'sort_change' => 'desc' ) );
+review_check( 7 === $batch['csv']['marked'] && array( 1, 26, 100, 105 ) === $batch['csv']['selected']
+	&& ! $batch['csv']['changed'] && ! $batch['filtered_eligible'] && $prior === get_post_meta( $csv_ids[4] ), 'Only marked eligible offers preselect across batches and hidden pages, without writing prices' );
+
+$preview_offers( $header . $pending_codes[25] . ",0,21.78,0,Test,DA\n" . $pending_codes[10] . ',0,21.78,0,Test,' );
+review_check( array( 1 ) === $batch['csv']['selected'] && 2 === $batch['counts']['pending'], 'The unmarked offer remains reviewable' );
+$bad_list( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes' ) );
+$bulk( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes', 'selected' => wp_json_encode( $batch['csv']['selected'] ) ) );
+review_check( 1 === $batch['counts']['saved'] && 1 === $batch['counts']['unselected'] && null === $batch['csv']
+	&& $unchanged_offers[11] === get_post_meta( $pending_ids[10] ), 'Explicit confirmation still checks the exact server snapshot and leaves unselected offers untouched' );
 echo "Price review integration checks passed.\n";

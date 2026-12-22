@@ -106,7 +106,16 @@
 		get('[data-change-summary]').textContent = editingRange ? 'Aplică filtrul pentru a actualiza rezultatele.'
 			: 'Rezultate: ' + view.total + ' din ' + state.total;
 		if (phase === 'idle') progress.textContent = '';
-		if (phase === 'ready') progress.textContent = 'Previzualizare finalizată. Verifică rezultatele înainte de confirmare.';
+		if (phase === 'ready') {
+			progress.textContent = 'Previzualizare finalizată. Verifică rezultatele înainte de confirmare.';
+			if (view.csv) {
+				const { marked, selected: initial, changed } = view.csv;
+				const skipped = marked - initial.length - changed.length;
+				progress.textContent += ' Marcaje CSV: ' + marked + ' · Preselectate la import: ' + initial.length + '.';
+				if (changed.length) progress.textContent += ' Preț propus diferit sau lipsă ori monedă schimbată: ' + changed.length + '.';
+				if (skipped) progress.textContent += ' Poziții marcate neeligibile, duplicate sau fără produs unic accesibil: ' + skipped + '.';
+			}
+		}
 		if (phase === 'done') {
 			progress.textContent = 'Procesare încheiată. ' + (state.mode === 'approve' ? 'Prețuri aprobate: ' : 'Modificări salvate: ') + counts.saved + '.';
 			if (counts.unselected) progress.textContent += ' Oferte neselectate: ' + counts.unselected + '.';
@@ -159,6 +168,7 @@
 		get('[data-list-counts]').replaceChildren(summary);
 
 		const body = document.createDocumentFragment();
+		const changedOffers = new Set(view.csv?.changed);
 		for (const row of view.rows) {
 			const tr = document.createElement('tr');
 			const p = row.product;
@@ -196,6 +206,9 @@
 			const status = add(tr, 'td', labels[row.status]);
 			status.className = 'spe-' + row.status;
 			if (p?.reason) add(status, 'div', p.reason).className = 'spe-held';
+			if (changedOffers.has(row.position)) {
+				add(status, 'strong', 'Verifică oferta. Prețul propus sau moneda diferă de datele din CSV.').className = 'spe-held';
+			}
 			body.append(tr);
 		}
 		if (!view.rows.length) add(add(body, 'tr', ''), 'td', 'Niciun rezultat pentru acest filtru.').colSpan = choosing ? 9 : (pricing ? 8 : 5);
@@ -332,6 +345,10 @@
 			}
 			if (view && next.state.id === view.state.id && next.counts.saved > view.counts.saved) changed = true;
 			if (view?.state.id !== next.state.id || next.state.phase !== 'ready') selected.clear();
+			// Seed only once. Paging, filtering and status refreshes must preserve manual edits.
+			if (next.csv && (view?.state.id !== next.state.id || view.state.phase !== 'ready')) {
+				for (const position of next.csv.selected) selected.add(position);
+			}
 			if (selected.size) {
 				const eligible = new Set(next.eligible);
 				for (const position of selected) if (!eligible.has(position)) selected.delete(position);

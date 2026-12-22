@@ -61,7 +61,8 @@ defined( 'ABSPATH' ) || exit;
 		<p class="description" data-manual-help>Previzualizarea nu modifică produsele. Excluderea și reincluderea schimbă doar excluderea manuală. Prețurile, stocul și cerințele de aprobare rămân neschimbate.</p>
 		<div class="spr-approval" data-approval-help hidden>
 			<strong>Aprobarea va modifica prețurile de vânzare și costurile doar pentru produsele selectate.</strong>
-			<p>Poți încărca și un raport CSV al excluderilor automate sau un CSV exportat din previzualizare. Păstrează antetul. Se citește doar coloana SKU. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și variația față de prețul actual înainte de a bifa ofertele.</p>
+			<p>Poți încărca și un raport CSV al excluderilor automate sau un CSV exportat din previzualizare. Păstrează antetul. În coloana <strong>Aprobare</strong> scrie <strong>DA</strong>, <strong>IGEN</strong>, <strong>X</strong> sau <strong>1</strong> pentru ofertele dorite. Lasă celelalte celule din coloană goale.</p>
+			<p>Previzualizarea recalculează prețurile din ofertele salvate. Se bifează doar ofertele marcate și eligibile cu același preț propus și aceeași monedă. Poți modifica selecția înainte de confirmare. Importul CSV nu modifică prețurile.</p>
 			<p>Produsele excluse manual, prețurile protejate și ofertele fără o cantitate verificabilă sunt omise. Pentru cantități lipsă folosește aprobarea individuală. O ofertă nouă va necesita o nouă aprobare.</p>
 		</div>
 		<div class="spr-controls">
@@ -103,7 +104,7 @@ defined( 'ABSPATH' ) || exit;
 			<div class="spr-controls" data-offer-export hidden>
 				<button type="button" class="button" data-list="export-filtered">Exportă produsele filtrate (CSV)</button>
 				<button type="button" class="button" data-list="export-selected">Exportă produsele selectate (CSV)</button>
-				<span class="description">Ambele exporturi includ toate paginile, în ordinea afișată. Exportul selecției include și produsele bifate care sunt ascunse de filtre.</span>
+				<span class="description">Ambele exporturi includ toate paginile, în ordinea afișată. Exportul selecției include și produsele bifate care sunt ascunse de filtre. Coloana „Aprobare” este inițial goală. Scrie DA în dreptul ofertelor dorite și încarcă fișierul pentru o nouă previzualizare.</span>
 				<span role="status" data-offer-export-status></span>
 				<a data-offer-download hidden></a>
 			</div>
