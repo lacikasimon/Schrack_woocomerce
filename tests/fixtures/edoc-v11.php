@@ -10,7 +10,7 @@ function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function wp_generate_uuid4() { static $id = 100; return sprintf( '00000000-0000-4000-8000-%012d', ++$id ); }
 function wp_safe_remote_request( $url, $args ) { $GLOBALS['edoc_http_calls'][] = array( $url, $args ); return $GLOBALS['edoc_http_response']; }
 function wp_mail( $email, $subject, $message, $headers, $files ) {
-	$GLOBALS['edoc_mail'][] = array( $email, $subject, $files[0], file_get_contents( $files[0] ) );
+	$GLOBALS['edoc_mail'][] = array( $email, $subject, $files[0], file_get_contents( $files[0] ), $headers );
 	if ( 'throw' === $GLOBALS['edoc_mail_result'] ) { throw new RuntimeException( 'Simulated interruption during transport' ); }
 	return $GLOBALS['edoc_mail_result'];
 }
@@ -328,7 +328,8 @@ check( 'pending' === $GLOBALS['wpdb']->invoice_mail['1:42']['state'] && ! file_e
 $GLOBALS['wpdb']->invoice_mail['1:42']['next_attempt'] = time() - 1;
 $GLOBALS['edoc_mail_result'] = true;
 $mailer->work();
-[ $to, $subject, $attachment, $bytes ] = $GLOBALS['edoc_mail'][1];
+[ $to, $subject, $attachment, $bytes, $headers ] = $GLOBALS['edoc_mail'][1];
+check( in_array( 'From: SysHUB <office@syshub.ro>', $headers, true ) && $GLOBALS['edoc_mail'][0][4] === $headers, 'invoice mail uses the SysHUB sender on the first attempt and retry' );
 check( 'guest@example.invalid' === $to && 'factura-42.pdf' === basename( $attachment ) && '%PDF-1.4 fixture' === $bytes, 'a guest receives the authenticated PDF at the billing address' );
 check( ! file_exists( $attachment ) && 'sent' === $GLOBALS['wpdb']->invoice_mail['1:42']['state'], 'successful send cleans the PDF and records handoff' );
 $bridge->invoice_endpoint( new WP_REST_Request( $issued ) );

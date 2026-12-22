@@ -724,9 +724,10 @@ state and **Descarcă PDF** for issued invoices). Signed-in order owners see
 or download link. **Actualizează factura** refreshes only that panel asynchronously;
 returning to a visible tab also performs a read, with no background polling or
 automatic retry of failed requests. The order form and its unsaved changes stay intact.
-New issued invoice callbacks queue an email with the PDF attachment to the order's
-billing address, including guest orders. The background worker checks that the
-invoice is still issued, retries known failures with backoff and records the result
+When eDoc reports an issued invoice, the plugin queues the PDF for delivery
+to the order's billing email address, including for guest orders. The sender is
+`SysHUB <office@syshub.ro>`. The background worker checks that the invoice
+is still issued, retries known failures with backoff and records the result
 under **Factură eDoc**. Repeated callbacks do not resend the same invoice after
 handoff to WordPress. An interrupted handoff is shown as unconfirmed. Synthetic
 test orders are excluded.
