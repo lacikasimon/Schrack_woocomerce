@@ -524,7 +524,7 @@ $preview_offers = static function ( string $codes ) use ( $bulk, &$batch ): void
 		$bulk( 'step' );
 	}
 };
-$confirm_offers = array( 'mode' => 'approve', 'confirm' => 'yes' );
+$confirm_offers = array( 'mode' => 'approve', 'confirm' => 'yes', 'selected' => '[1]' );
 $candidate = $seed( 'XC01140106' );
 $mapper->update_price_fast( $candidate, 1200 );
 $initial_candidate = get_post_meta( $candidate );
@@ -543,10 +543,16 @@ review_check( 'ready' === $batch['state']['phase'] && 1 === $batch['counts']['pe
 	&& 1 === $batch['counts']['missing'], 'Only eligible, uniquely matched automatic holds can be approved' );
 review_check( 11505.29 === (float) $first_offer['current'] && '21.78' === $first_offer['new'] && 'RON' === $first_offer['currency']
 	&& 1200 === $first_offer['raw'] && 100 === $first_offer['unit'] && ! isset( $first_offer['plan'] ), 'Exact selling prices and quote visible, server snapshot private' );
+review_check( array( 1 ) === $batch['eligible'] && abs( $first_offer['change_percent'] - ( 21.78 / 11505.29 - 1 ) * 100 ) < 0.000001
+	&& null === $batch['rows'][4]['product']['change_percent'], 'Percentage uses the current selling price and is absent for a protected offer' );
 review_check( '29.99' === $batch['rows'][4]['product']['current'] && null === $batch['rows'][4]['product']['new']
 	&& str_contains( $batch['rows'][5]['product']['reason'], 'individuală' ), 'Sale price and missing unit retained for review' );
 review_check( $initial_candidate === get_post_meta( $candidate ) && $preview === $review->request( array() ), 'List preview is independent and read only' );
 $bad_list( 'apply', array( 'mode' => 'approve' ) );
+$bad_list( 'apply', array( 'mode' => 'approve', 'confirm' => 'yes' ) );
+foreach ( array( '', '[]', 'null', '[1,', '{"a":1}', '["1"]', '[1.5]', '[true]', '[0]', '[-1]', '[1,1]', '[1,2]', '[1,3]', '[1,99]', array( 1 ) ) as $invalid ) {
+	$bad_list( 'apply', array( 'selected' => $invalid ) + $confirm_offers );
+}
 $bad_list( 'apply', array( 'mode' => 'include', 'confirm' => 'yes' ) );
 $bad_list( 'apply', array( 'revision' => 0 ) + $confirm_offers );
 $bad_list( 'step' );
@@ -576,24 +582,42 @@ for ( $i = 0; $i < 29; ++$i ) {
 	$code = sprintf( 'BULK-OFFER-%02d', $i );
 	$pending_codes[] = $code;
 	$pending_ids[] = $seed( $code, array( Schrack_Price_Approval::PENDING => array(
-		'sku' => $code, 'raw' => 1500.0, 'unit' => 100.0, 'measure' => 'm.', 'received' => '2026-12-01 10:11:12',
-	) ) );
+		'sku' => $code, 'raw' => 1200.0, 'unit' => 100.0, 'measure' => 'm.', 'received' => '2026-12-01 10:11:12',
+	) ), 1, array( 4 => '8', 5 => '12', 6 => '24' )[ $i ] ?? '6339' );
 }
 $preview_offers( implode( "\n", $pending_codes ) );
-review_check( 29 === $batch['counts']['pending'] && 2 === $batch['pages'], 'Multi-page approval preview' );
+review_check( 29 === $batch['counts']['pending'] && 2 === $batch['pages'] && range( 1, 29 ) === $batch['eligible'], 'Multi-page approval preview' );
+foreach ( array( 4 => 50.0, 5 => 0.0, 6 => -50.0 ) as $index => $expected ) {
+	review_check( $expected === $batch['rows'][ $index ]['product']['change_percent'], 'Increase, flat or decrease as a percentage' );
+}
+$bulk( 'status', array( 'filter' => 'ineligible' ) );
+review_check( ! $batch['rows'] && range( 1, 29 ) === $batch['eligible'], 'Selection options are independent of page and display filter' );
+$omitted = array( 5, 11, 26, 28 );
+$selected = array_values( array_diff( $batch['eligible'], $omitted ) );
+foreach ( $omitted as $position ) {
+	$unchanged_offers[ $position ] = get_post_meta( $pending_ids[ $position - 1 ] );
+}
 $mapper->update_price_fast( $pending_ids[0], 1700 );
 update_post_meta( $pending_ids[1], '_price', '30.00' );
 $set( $pending_ids[2], 'exclude' );
 update_post_meta( $pending_ids[3], '_schrack_price_unit', '10' );
-$bulk( 'apply', $confirm_offers );
+$bulk( 'apply', array( 'selected' => wp_json_encode( $selected ), 'filter' => 'unselected' ) + $confirm_offers );
+review_check( $omitted === array_column( $batch['rows'], 'position' ) && 4 === $batch['counts']['unselected'], 'Only confirmed selections are queued across pages' );
 review_check( 'apply' === $batch['state']['phase'] && 4 === $batch['counts']['stale'] && $batch['counts']['saved'] <= 16, 'Changed quote, current price, opt-out and basis skipped in bounded approval' );
 $bulk( 'status', array( 'restore' => 'yes', 'page' => 2 ) );
 review_check( implode( "\n", $pending_codes ) === $batch['source'] && 'approve' === $batch['state']['mode'], 'Restore suspended approval' );
 while ( 'apply' === $batch['state']['phase'] ) {
-	$bulk( 'step' );
+	$bulk( 'step', array( 'selected' => wp_json_encode( $omitted ) ) );
 }
-review_check( 25 === $batch['counts']['saved'] && ! $batch['counts']['failed'] && 4 === $batch['counts']['stale'], 'Resume approves only remaining unchanged offers' );
+review_check( 21 === $batch['counts']['saved'] && ! $batch['counts']['failed'] && 4 === $batch['counts']['stale']
+	&& 4 === $batch['counts']['unselected'], 'Resuming cannot widen the confirmed selection' );
 foreach ( $pending_ids as $index => $id ) {
-	review_check( ( $index >= 4 ) === (bool) get_post_meta( $id, Schrack_Price_Approval::APPROVED, true ), 'Correct approval for product ' . $id );
+	$expected = $index >= 4 && in_array( $index + 1, $selected, true );
+	review_check( $expected === (bool) get_post_meta( $id, Schrack_Price_Approval::APPROVED, true ), 'Correct approval for product ' . $id );
+	if ( isset( $unchanged_offers[ $index + 1 ] ) ) {
+		review_check( $unchanged_offers[ $index + 1 ] === get_post_meta( $id ), 'Unselected prices and pending offers stay untouched' );
+	}
 }
+$preview_offers( $pending_codes[4] . "\n" . $pending_codes[25] );
+review_check( array( 1, 2 ) === $batch['eligible'], 'Unselected products can be previewed again' );
 echo "Price review integration checks passed.\n";

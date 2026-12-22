@@ -60,8 +60,8 @@ defined( 'ABSPATH' ) || exit;
 		</form>
 		<p class="description" data-manual-help>Previzualizarea nu modifică produsele. Excluderea și reincluderea schimbă doar excluderea manuală. Prețurile, stocul și cerințele de aprobare rămân neschimbate.</p>
 		<div class="spr-approval" data-approval-help hidden>
-			<strong>Aprobarea va modifica prețurile de vânzare și costurile produselor eligibile.</strong>
-			<p>Poți folosi și raportul CSV al excluderilor automate. Se citesc doar codurile. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și prețul propus pe toate paginile.</p>
+			<strong>Aprobarea va modifica prețurile de vânzare și costurile doar pentru produsele selectate.</strong>
+			<p>Poți folosi și raportul CSV al excluderilor automate. Se citesc doar codurile. Previzualizarea calculează prețurile din ofertele salvate, fără să modifice produsele. Verifică suma, cantitatea și variația față de prețul actual înainte de a bifa ofertele.</p>
 			<p>Produsele excluse manual, prețurile protejate și ofertele fără o cantitate verificabilă sunt omise. Pentru cantități lipsă folosește aprobarea individuală. O ofertă nouă va necesita o nouă aprobare.</p>
 		</div>
 		<div class="spr-controls">
@@ -75,6 +75,12 @@ defined( 'ABSPATH' ) || exit;
 			<h3 data-list-title></h3>
 			<dl class="spr-counts" data-list-counts></dl>
 			<p data-list-dirty hidden>Lista sau operația diferă de previzualizare. Rulează o previzualizare nouă înainte de confirmare.</p>
+			<div class="spr-controls" data-offer-selection hidden>
+				<strong role="status" data-selected-count></strong>
+				<button type="button" class="button" data-list="select-all">Selectează toate ofertele eligibile de pe toate paginile</button>
+				<button type="button" class="button" data-list="clear-selection">Deselectează tot</button>
+				<span class="description">Bifa din antet se aplică doar paginii curente. Selecția se păstrează la filtrare și paginare.</span>
+			</div>
 			<div class="spr-controls">
 				<button type="button" class="button button-primary" data-list="apply" disabled>Confirmă modificările</button>
 				<label>Rezultat <select data-list-filter><option value="">Toate pozițiile</option></select></label>
@@ -87,11 +93,13 @@ defined( 'ABSPATH' ) || exit;
 			<div class="spr-table">
 				<table class="widefat striped">
 					<thead><tr>
+						<th data-offer-column hidden class="spe-check"><input type="checkbox" data-select-page aria-label="Selectează ofertele eligibile de pe pagina curentă" title="Selectează ofertele eligibile de pe pagina curentă"></th>
 						<th>Nr.</th><th>Cod introdus</th><th>Produs / SKU</th>
 						<th data-manual-column>Înainte → după</th>
 						<th data-offer-column hidden>Ofertă / cantitate</th>
 						<th data-offer-column data-current-price hidden>Preț actual</th>
 						<th data-offer-column hidden>Preț nou propus</th>
+						<th data-offer-column hidden>Variație (%)</th>
 						<th>Rezultat</th>
 					</tr></thead>
 					<tbody></tbody>

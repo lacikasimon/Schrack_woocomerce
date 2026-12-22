@@ -8,16 +8,26 @@
 	const form = get('[data-list-form]');
 	const { codes, mode, file } = form.elements;
 	const filter = get('[data-list-filter]');
+	const pageCheck = get('[data-select-page]');
+	const selected = new Set();
 	const error = get('[data-list-error]');
 	const progress = get('[data-list-progress]');
 	const decimals = Number(root.closest('#schrack-price-review').dataset.decimals);
 	const price = new Intl.NumberFormat('ro-RO', { minimumFractionDigits: decimals, maximumFractionDigits: Math.max(decimals, 6) });
 	const quantity = new Intl.NumberFormat('ro-RO', { maximumFractionDigits: 6 });
+	const percent = new Intl.NumberFormat('ro-RO', { signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+	const precisePercent = new Intl.NumberFormat('ro-RO', { signDisplay: 'exceptZero', minimumFractionDigits: 2, maximumFractionDigits: 6 });
+	function variation(value) {
+		if (!Number.isFinite(value)) return '—';
+		// Avoid showing no change or a complete discount for a very small non-zero price.
+		const precise = Math.abs(value) < 0.01 || value < -99.99;
+		return (precise ? precisePercent : percent).format(value) + '%';
+	}
 	const amount = (value, currency) => value == null || value === '' || !Number.isFinite(Number(value))
 		? '—' : price.format(value) + ' ' + currency;
 	const labels = {
 		scan: 'De verificat', pending: 'De modificat', unchanged: 'Deja în starea cerută',
-		ineligible: 'Neeligibile pentru aprobare',
+		ineligible: 'Neeligibile pentru aprobare', unselected: 'Neselectate',
 		duplicate: 'Duplicat', missing: 'Cod negăsit', ambiguous: 'Mai multe produse',
 		restricted: 'Altă sursă sau fără acces', saved: 'Salvate',
 		stale: 'Date schimbate, omise', failed: 'Erori la salvare'
@@ -27,6 +37,30 @@
 	const active = () => ['scan', 'apply'].includes(view?.state.phase);
 	const dirty = () => view?.state.id && (original !== codes.value || view.state.mode !== mode.value);
 	const operations = { exclude: 'Excludere', include: 'Reincludere', approve: 'Aprobarea ofertelor' };
+
+	function selectionControls(locked) {
+		const ready = view?.state.mode === 'approve' && view.state.phase === 'ready';
+		get('[data-offer-selection]').hidden = !ready;
+		pageCheck.closest('th').hidden = !ready;
+		if (!ready) return;
+		const boxes = root.querySelectorAll('[data-offer-position]');
+		let checked = 0;
+		for (const box of boxes) {
+			box.disabled = locked;
+			box.checked = selected.has(Number(box.dataset.offerPosition));
+			box.closest('tr').classList.toggle('spe-selected', box.checked);
+			if (box.checked) checked++;
+		}
+		pageCheck.disabled = locked || !boxes.length;
+		pageCheck.checked = checked > 0 && checked === boxes.length;
+		pageCheck.indeterminate = checked > 0 && checked < boxes.length;
+		control('select-all').disabled = locked || selected.size === view.eligible.length;
+		control('clear-selection').disabled = locked || !selected.size;
+		control('apply').disabled = locked || !selected.size;
+		control('apply').textContent = 'Aprobă prețurile selectate (' + selected.size + ')';
+		get('[data-selected-count]').textContent = 'Selectate: ' + selected.size + ' din ' + view.eligible.length
+			+ ' · Pe pagina curentă: ' + checked;
+	}
 
 	function controls() {
 		const phase = view?.state.phase;
@@ -46,12 +80,14 @@
 		control('previous').disabled = locked || !view || view.page <= 1;
 		control('next').disabled = locked || !view || view.page >= view.pages;
 		get('[data-list-dirty]').hidden = !dirty();
+		selectionControls(locked || failures > 0 || dirty());
 		if (!view) return;
 		const { state, counts } = view;
 		if (phase === 'idle') progress.textContent = '';
 		if (phase === 'ready') progress.textContent = 'Previzualizare finalizată. Verifică rezultatele înainte de confirmare.';
 		if (phase === 'done') {
 			progress.textContent = 'Procesare încheiată. ' + (state.mode === 'approve' ? 'Prețuri aprobate: ' : 'Modificări salvate: ') + counts.saved + '.';
+			if (counts.unselected) progress.textContent += ' Oferte neselectate: ' + counts.unselected + '.';
 			if (counts.stale) progress.textContent += ' Reia previzualizarea pentru produsele cu date schimbate.';
 		}
 		if (active()) {
@@ -74,17 +110,20 @@
 		get('[data-list-results]').hidden = !state.id;
 		if (!state.id) return;
 		const pricing = state.mode === 'approve';
+		const choosing = pricing && state.phase === 'ready';
+		get('table').classList.toggle('spe-offers', pricing);
 		get('[data-manual-column]').hidden = pricing;
 		root.querySelectorAll('[data-offer-column]').forEach(th => { th.hidden = !pricing; });
 		get('[data-current-price]').textContent = ['apply', 'done'].includes(state.phase) ? 'Preț la previzualizare' : 'Preț actual';
-		labels.pending = pricing ? 'De aprobat' : 'De modificat';
+		labels.pending = pricing ? (state.phase === 'apply' ? 'De aprobat' : 'Eligibile') : 'De modificat';
 		labels.saved = pricing ? 'Aprobate' : 'Salvate';
 		for (const opt of filter.options) {
 			if (opt.value) opt.textContent = labels[opt.value];
-			opt.hidden = (pricing && opt.value === 'unchanged') || (!pricing && opt.value === 'ineligible');
+			opt.hidden = (pricing && opt.value === 'unchanged') || (!pricing && ['ineligible', 'unselected'].includes(opt.value));
 		}
 		get('[data-list-title]').textContent = operations[state.mode] + ' · ' + state.total + ' poziții';
-		control('apply').textContent = (pricing ? 'Aprobă prețurile' : 'Confirmă ' + (state.mode === 'exclude' ? 'excluderea' : 'reincluderea')) + ' (' + counts.pending + ')';
+		if (!pricing) control('apply').textContent = 'Confirmă ' + (state.mode === 'exclude' ? 'excluderea' : 'reincluderea') + ' (' + counts.pending + ')';
+		else if (!choosing) control('apply').textContent = 'Aprobă prețurile selectate';
 		get('[data-list-page]').textContent = view.page + ' / ' + view.pages;
 		const summary = document.createDocumentFragment();
 		for (const [key, count] of Object.entries(counts)) {
@@ -100,14 +139,27 @@
 		for (const row of view.rows) {
 			const tr = document.createElement('tr');
 			const p = row.product;
-			add(tr, 'td', row.position);
-			add(tr, 'td', row.code);
+			if (choosing) {
+				const cell = add(tr, 'td', '');
+				cell.className = 'spe-check';
+				if (row.status === 'pending') {
+					const box = document.createElement('input');
+					box.type = 'checkbox';
+					box.dataset.offerPosition = row.position;
+					box.setAttribute('aria-label', 'Selectează oferta pentru ' + row.code);
+					cell.append(box);
+				}
+			}
+			add(tr, 'td', row.position).className = 'spe-position';
+			add(tr, 'td', row.code).className = 'spe-code';
 			add(tr, 'td', p ? p.sku + ' · ' + p.name : '—');
 			if (pricing) {
 				const basis = p?.unit ? quantity.format(p.unit) + ' ' + p.measure : '?';
 				add(tr, 'td', p?.raw ? amount(p.raw, p.currency) + ' / ' + basis : '—');
 				add(tr, 'td', amount(p?.current, p?.currency));
 				const proposal = add(tr, 'td', amount(p?.new, p?.currency));
+				const delta = add(tr, 'td', variation(p?.change_percent));
+				delta.className = 'spe-percent';
 				if (p?.new && p.current !== '' && Number(p.new) > Number(p.current)) {
 					add(proposal, 'strong', 'Creștere').className = 'spe-held';
 				}
@@ -122,7 +174,7 @@
 			if (p?.reason) add(status, 'div', p.reason).className = 'spe-held';
 			body.append(tr);
 		}
-		if (!view.rows.length) add(add(body, 'tr', ''), 'td', 'Niciun rezultat pentru acest filtru.').colSpan = pricing ? 7 : 5;
+		if (!view.rows.length) add(add(body, 'tr', ''), 'td', 'Niciun rezultat pentru acest filtru.').colSpan = choosing ? 9 : (pricing ? 8 : 5);
 		get('tbody').replaceChildren(body);
 	}
 
@@ -143,13 +195,18 @@
 		clearTimeout(timer);
 		busy = true;
 		controls();
+		if (action === 'preview') progress.textContent = 'Se pregătește previzualizarea listei…';
+		if (action === 'apply') progress.textContent = 'Se verifică și se salvează modificările…';
 		const data = new URLSearchParams({
 			action: 'schrack_price_review', nonce: root.closest('#schrack-price-review').dataset.nonce,
 			operation: 'bulk_' + action, job: view?.state.id || '', revision: view?.state.revision || 0,
 			mode: mode.value, page, filter: filter.value
 		});
 		if (action === 'preview') data.set('codes', codes.value);
-		if (action === 'apply') data.set('confirm', 'yes');
+		if (action === 'apply') {
+			data.set('confirm', 'yes');
+			if (mode.value === 'approve') data.set('selected', JSON.stringify([...selected]));
+		}
 		if (!view) data.set('restore', 'yes');
 		if (!failures) error.textContent = '';
 		let denied = false;
@@ -172,6 +229,11 @@
 				running = false;
 			}
 			if (view && next.state.id === view.state.id && next.counts.saved > view.counts.saved) changed = true;
+			if (view?.state.id !== next.state.id || next.state.phase !== 'ready') selected.clear();
+			if (selected.size) {
+				const eligible = new Set(next.eligible);
+				for (const position of selected) if (!eligible.has(position)) selected.delete(position);
+			}
 			view = next;
 			if (failures) error.textContent += ' Stare actualizată. Verifică rezultatele înainte de a continua.';
 			failures = 0;
@@ -213,18 +275,43 @@
 	codes.addEventListener('input', controls);
 	mode.addEventListener('change', controls);
 	filter.addEventListener('change', () => send('status', 1));
+	get('tbody').addEventListener('change', event => {
+		const box = event.target.closest('[data-offer-position]');
+		if (!box || box.disabled) return;
+		const position = Number(box.dataset.offerPosition);
+		if (box.checked) selected.add(position);
+		else selected.delete(position);
+		controls();
+	});
+	pageCheck.addEventListener('change', () => {
+		for (const row of view.rows) {
+			if (row.status !== 'pending') continue;
+			if (pageCheck.checked) selected.add(row.position);
+			else selected.delete(row.position);
+		}
+		controls();
+	});
+	control('select-all').addEventListener('click', () => {
+		for (const position of view.eligible) selected.add(position);
+		controls();
+	});
+	control('clear-selection').addEventListener('click', () => {
+		selected.clear();
+		controls();
+	});
 	form.addEventListener('submit', event => {
 		event.preventDefault();
 		if (!view || busy || running) return;
 		if (active() && !window.confirm('Înlocuiești lista întreruptă? Modificările deja salvate se păstrează.')) return;
-		if (view.state.mode !== mode.value && ['unchanged', 'ineligible'].includes(filter.value)) filter.value = '';
+		if (view.state.mode !== mode.value && ['unchanged', 'ineligible', 'unselected'].includes(filter.value)) filter.value = '';
 		running = true;
 		send('preview', 1);
 	});
 	control('apply').addEventListener('click', () => {
 		if (busy || running || dirty() || view.state.phase !== 'ready') return;
+		if (view.state.mode === 'approve' && !selected.size) return;
 		const message = view.state.mode === 'approve'
-			? 'Ai verificat ofertele și cantitățile? Aprobi costurile și prețurile propuse pentru toate cele ' + view.counts.pending + ' produse eligibile de pe toate paginile, indiferent de filtru? Prețurile de vânzare se vor actualiza imediat.'
+			? 'Ai verificat ofertele și cantitățile? Aprobi costurile și prețurile selectate pe toate paginile, inclusiv cele ascunse de filtru? Produse selectate: ' + selected.size + ' din ' + view.counts.pending + '. Prețurile de vânzare se vor actualiza imediat.'
 			: operations[view.state.mode] + ' · ' + view.counts.pending + ' produse de pe toate paginile, indiferent de filtru. Confirmi?';
 		if (!window.confirm(message)) return;
 		running = true;

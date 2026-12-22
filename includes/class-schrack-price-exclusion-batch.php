@@ -8,7 +8,7 @@ final class Schrack_Price_Exclusion_Batch {
 	private const MAX_BYTES = 1048576;
 	private const SAVE_SIZE = 20;
 	private const PAGE_SIZE = 25;
-	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'ineligible', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
+	private const STATUSES  = array( 'scan', 'pending', 'unchanged', 'ineligible', 'unselected', 'duplicate', 'missing', 'ambiguous', 'restricted', 'saved', 'stale', 'failed' );
 	private string $table;
 	private int $owner;
 
@@ -190,12 +190,52 @@ final class Schrack_Price_Exclusion_Batch {
 		return $matches;
 	}
 
-	private function process( array &$state, callable $change, callable $offer, callable $approve ): void {
+	/** Positions belong to this manager's preview, independently of page and filter. */
+	private function eligible_positions( array $state ): array {
+		global $wpdb;
+		return array_map( 'intval', $this->check( $wpdb->get_col( $wpdb->prepare(
+			"SELECT position_no FROM {$this->table} WHERE owner_id=%d AND job_id=%s AND status='pending' ORDER BY position_no",
+			$this->owner, $state['id']
+		) ) ) );
+	}
+
+	/** Freeze the selection before the first write. Resume processes only the remaining pending rows. */
+	private function select_offers( array $state, mixed $selection ): void {
+		global $wpdb;
+		$positions = is_string( $selection ) && strlen( $selection ) <= self::MAX_ROWS * 8
+			? json_decode( $selection, false, 3 ) : null;
+		if ( ! is_array( $positions ) || ! $positions || count( $positions ) > $state['total'] ) {
+			throw new RuntimeException( 'Selectează cel puțin o ofertă eligibilă din previzualizare.' );
+		}
+		$skipped = array_fill_keys( $this->eligible_positions( $state ), true );
+		foreach ( $positions as $position ) {
+			if ( ! is_int( $position ) || ! isset( $skipped[ $position ] ) ) {
+				throw new RuntimeException( 'Selecția nu corespunde ofertelor eligibile. Verifică previzualizarea.' );
+			}
+			unset( $skipped[ $position ] );
+		}
+		if ( $skipped ) {
+			$slots = implode( ',', array_fill( 0, count( $skipped ), '%d' ) );
+			$count = $this->check( $wpdb->query( $wpdb->prepare(
+				"UPDATE {$this->table} SET status='unselected' WHERE owner_id=%d AND job_id=%s
+				AND status='pending' AND position_no IN ({$slots})",
+				array_merge( array( $this->owner, $state['id'] ), array_keys( $skipped ) )
+			) ) );
+			if ( $count !== count( $skipped ) ) {
+				throw new RuntimeException( 'Selecția nu a putut fi salvată. Reia previzualizarea.' );
+			}
+		}
+	}
+
+	private function process( array &$state, callable $change, callable $offer, callable $approve, array $input ): void {
 		global $wpdb;
 		$save    = 'apply' === $state['phase'];
 		$pricing = 'approve' === $state['mode'];
 		if ( $pricing && $save ) {
 			Schrack_Price_Review::check_imports();
+			if ( 'bulk_apply' === $input['operation'] ) {
+				$this->select_offers( $state, $input['selected'] ?? null );
+			}
 		}
 		$status = $save ? 'pending' : 'scan';
 		$rows   = $this->check( $wpdb->get_results( $wpdb->prepare(
@@ -319,6 +359,12 @@ final class Schrack_Price_Exclusion_Batch {
 			foreach ( $items as $item ) {
 				$product = $item->details ? json_decode( $item->details, true, 16, JSON_THROW_ON_ERROR ) : null;
 				unset( $product['plan'] );
+				if ( $product && 'approve' === $state['mode'] ) {
+					$current = Schrack_Price_Unit::positive( $product['current'] );
+					$new     = Schrack_Price_Unit::positive( $product['new'] );
+					$percent = $current && $new ? ( $new - $current ) / $current * 100 : null;
+					$product['change_percent'] = null !== $percent && is_finite( $percent ) ? round( $percent, 6 ) : null;
+				}
 				$rows[] = array(
 					'position' => (int) $item->position_no,
 					'code'     => $item->code,
@@ -327,7 +373,8 @@ final class Schrack_Price_Exclusion_Batch {
 				);
 			}
 		}
-		return compact( 'state', 'counts', 'rows', 'page', 'pages' );
+		$eligible = 'ready' === $state['phase'] && 'approve' === $state['mode'] ? $this->eligible_positions( $state ) : array();
+		return compact( 'state', 'counts', 'rows', 'page', 'pages', 'eligible' );
 	}
 
 	/** Called by the authenticated price-review handler under the same writer lock. */
@@ -355,9 +402,9 @@ final class Schrack_Price_Exclusion_Batch {
 		} elseif ( 'bulk_apply' === $op && 'ready' === $state['phase'] && 'yes' === ( $input['confirm'] ?? '' )
 			&& ( $input['mode'] ?? '' ) === $state['mode'] ) {
 			$state['phase'] = 'apply';
-			$this->process( $state, $change, $offer, $approve );
+			$this->process( $state, $change, $offer, $approve, $input );
 		} elseif ( 'bulk_step' === $op && in_array( $state['phase'], array( 'scan', 'apply' ), true ) ) {
-			$this->process( $state, $change, $offer, $approve );
+			$this->process( $state, $change, $offer, $approve, $input );
 		} else {
 			throw new RuntimeException( 'Finalizează previzualizarea și confirmă operația aleasă.' );
 		}
